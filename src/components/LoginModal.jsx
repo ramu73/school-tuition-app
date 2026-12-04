@@ -469,6 +469,19 @@ export default function LoginModal({ onLoginSuccess, students = [], onClose, ini
             <span>{isLocked ? `Locked (${lockoutSeconds}s)` : `Login to ${activeRole === USER_ROLES.ADMIN ? 'Admin Dashboard' : activeRole === USER_ROLES.TEACHER ? 'Teacher Portal' : 'Parent Portal'}`}</span>
             <ArrowRight size={16} />
           </button>
+
+          {activeRole === USER_ROLES.ADMIN && (
+            <button
+              type="button"
+              className="btn btn-secondary w-full flex items-center justify-center gap-2"
+              style={{ marginTop: '4px' }}
+              onClick={() => handleRoleTabChange(USER_ROLES.PARENT)}
+            >
+              <Users size={15} className="text-amber" />
+              <span>Go to Parent Login</span>
+              <ArrowRight size={14} />
+            </button>
+          )}
         </form>
 
 

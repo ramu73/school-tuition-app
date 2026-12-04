@@ -19,7 +19,8 @@ import {
   PauseCircle,
   PlayCircle,
   Clock,
-  Download
+  Download,
+  ExternalLink
 } from 'lucide-react';
 import { generateNextId, getLocalDateStr } from '../lib/storage';
 import { USER_ROLES } from '../lib/auth';
@@ -35,7 +36,8 @@ export default function Students({
   admitModalOpen,
   setAdmitModalOpen,
   currentUser,
-  prefilledStudentData = null
+  prefilledStudentData = null,
+  onPreviewParentPortal
 }) {
   const { students = [], batches = [], classes = [], fees = [], exams = [], marks = [], tutorFeedback = [], attendance = [], receipts = [] } = data;
 
@@ -792,6 +794,16 @@ export default function Students({
                             <PauseCircle size={15} />
                           </button>
                         )}
+                        {isAdmin && onPreviewParentPortal && (
+                          <button
+                            className="btn-icon"
+                            title={`Open Parent Portal for ${student.name}`}
+                            style={{ color: '#FBBF24', borderColor: 'rgba(251, 191, 36, 0.35)' }}
+                            onClick={() => onPreviewParentPortal(student)}
+                          >
+                            <ExternalLink size={15} />
+                          </button>
+                        )}
                         <button 
                           className="btn-icon" 
                           title="3-Tap Monthly Feedback & Goal"
@@ -1140,6 +1152,21 @@ export default function Students({
                     >
                       <PauseCircle size={13} />
                       <span>Mark Inactive</span>
+                    </button>
+                  )}
+                  {isAdmin && onPreviewParentPortal && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-primary flex items-center gap-1"
+                      onClick={() => {
+                        const st = selectedStudent;
+                        setSelectedStudent(null);
+                        onPreviewParentPortal(st);
+                      }}
+                      title="Open this student's Parent Portal view directly"
+                    >
+                      <ExternalLink size={12} />
+                      <span>Open Parent Portal</span>
                     </button>
                   )}
                 </div>

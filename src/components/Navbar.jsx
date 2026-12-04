@@ -36,6 +36,9 @@ export default function Navbar({
   setActiveTab, 
   onOpenSettings, 
   onOpenInquiries,
+  onOpenParentPreview,
+  onSwitchToParentLogin,
+  isPreviewingParent = false,
   inquiriesCount = 0,
   isSupabaseLive, 
   isSyncing,
@@ -218,6 +221,18 @@ export default function Navbar({
             </button>
           )}
 
+          {/* Direct Parent Portal Preview (Admin Only) */}
+          {currentUser?.role === USER_ROLES.ADMIN && onOpenParentPreview && (
+            <button 
+              onClick={onOpenParentPreview}
+              className={`btn btn-sm db-settings-btn ${isPreviewingParent ? 'btn-primary' : 'btn-secondary'}`}
+              title="Open Parent Portal View directly (no logout required)"
+            >
+              <Users size={14} className={isPreviewingParent ? '' : 'text-amber'} />
+              <span className="btn-label-text">Parent View</span>
+            </button>
+          )}
+
           {/* System Settings & Database (Admin Only) */}
           {currentUser?.role === USER_ROLES.ADMIN && (
             <button 
@@ -307,7 +322,33 @@ export default function Navbar({
                   </div>
 
                   {/* Actions */}
-                  <div className="profile-menu-footer">
+                  <div className="profile-menu-footer" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {currentUser.role === USER_ROLES.ADMIN && onOpenParentPreview && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm w-full"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          onOpenParentPreview();
+                        }}
+                      >
+                        <Users size={14} />
+                        <span>Open Parent Portal</span>
+                      </button>
+                    )}
+                    {currentUser.role === USER_ROLES.ADMIN && onSwitchToParentLogin && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm w-full"
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          onSwitchToParentLogin();
+                        }}
+                      >
+                        <Users size={14} className="text-amber" />
+                        <span>Switch to Parent Login</span>
+                      </button>
+                    )}
                     <button 
                       type="button" 
                       className="btn btn-secondary btn-sm w-full profile-logout-btn"
@@ -564,6 +605,44 @@ export default function Navbar({
                         </div>
                         <ChevronRight size={15} className="sidebar-item-arrow" />
                       </button>
+
+                      {onOpenParentPreview && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSidebarOpen(false);
+                            onOpenParentPreview();
+                          }}
+                          className="sidebar-tool-btn"
+                        >
+                          <div className="sidebar-item-left">
+                            <span className="sidebar-item-icon-wrap text-amber">
+                              <Users size={17} />
+                            </span>
+                            <span className="sidebar-item-label">Open Parent Portal</span>
+                          </div>
+                          <ChevronRight size={15} className="sidebar-item-arrow" />
+                        </button>
+                      )}
+
+                      {onSwitchToParentLogin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSidebarOpen(false);
+                            onSwitchToParentLogin();
+                          }}
+                          className="sidebar-tool-btn"
+                        >
+                          <div className="sidebar-item-left">
+                            <span className="sidebar-item-icon-wrap text-sky">
+                              <LogOut size={17} />
+                            </span>
+                            <span className="sidebar-item-label">Switch to Parent Login</span>
+                          </div>
+                          <ChevronRight size={15} className="sidebar-item-arrow" />
+                        </button>
+                      )}
                     </div>
                   </>
                 )}

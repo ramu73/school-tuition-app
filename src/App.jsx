@@ -144,6 +144,9 @@ export default function App() {
   const [inquiriesModalOpen, setInquiriesModalOpen] = useState(false);
   const [prefilledStudentData, setPrefilledStudentData] = useState(null);
 
+  // Admin direct Parent Portal preview state (allows inspecting any parent portal without logging out)
+  const [previewParentStudentId, setPreviewParentStudentId] = useState(null);
+
   // Supabase connection state & sync concurrency guards
   const [isSupabaseLive, setIsSupabaseLive] = useState(getSupabaseConfig().isConnected);
   const pendingSyncCountRef = useRef(0);
@@ -202,10 +205,34 @@ export default function App() {
   const handleLogout = useCallback(() => {
     logger.action(currentUser, 'LOGOUT', `User "${currentUser?.name || 'User'}" logged out`);
     clearAuthSession();
+    setPreviewParentStudentId(null);
     setCurrentUser(null);
     setData(getStoredData());
     setActiveTab('dashboard');
   }, [currentUser]);
+
+  // Direct jump from Admin session into Parent Portal preview (or Parent Login screen)
+  const handleOpenParentPreview = useCallback((targetStudentId = null) => {
+    if (currentUser?.role !== USER_ROLES.ADMIN) return;
+    const allStudents = data?.students || [];
+    const candidate = targetStudentId
+      ? allStudents.find(s => String(s.id) === String(targetStudentId))
+      : (allStudents.find(s => (s.status || 'ACTIVE') === 'ACTIVE') || allStudents[0]);
+    if (!candidate) {
+      alert('No enrolled students found yet. Admit a student first to preview their Parent Portal.');
+      return;
+    }
+    setPreviewParentStudentId(candidate.id);
+  }, [currentUser?.role, data?.students]);
+
+  const handleSwitchToParentLogin = useCallback(() => {
+    clearAuthSession();
+    setPreviewParentStudentId(null);
+    setCurrentUser(null);
+    setData(getStoredData());
+    setLoginInitialRole('PARENT');
+    setLoginModalOpen(true);
+  }, []);
 
   // Automatic Session Management & Inactivity Monitoring
   const { showWarningModal, warningSecondsLeft, extendSession } = useSessionManager({
@@ -525,9 +552,15 @@ export default function App() {
       {/* Top Navigation Bar */}
       <Navbar 
         activeTab={activeTab} 
-        setActiveTab={setActiveTab} 
+        setActiveTab={(tab) => {
+          setPreviewParentStudentId(null);
+          setActiveTab(tab);
+        }} 
         onOpenSettings={() => hasPermission(currentUser, PERMISSIONS.MANAGE_SETTINGS) && setSettingsModalOpen(true)}
         onOpenInquiries={() => setInquiriesModalOpen(true)}
+        onOpenParentPreview={() => handleOpenParentPreview()}
+        onSwitchToParentLogin={handleSwitchToParentLogin}
+        isPreviewingParent={Boolean(previewParentStudentId && currentUser.role === USER_ROLES.ADMIN)}
         inquiriesCount={unreadInquiriesCount}
         isSupabaseLive={isSupabaseLive}
         isSyncing={isSyncing}
@@ -537,13 +570,89 @@ export default function App() {
 
       {/* Main Content View based on Active Tab & User Role */}
       <main className="main-content">
-        {/* Parent Portal View */}
+        {/* Parent Portal View (or Admin Direct Parent Portal Preview) */}
         {currentUser.role === USER_ROLES.PARENT ? (
           <ParentPortal 
             currentUser={currentUser} 
             data={data} 
             onLogout={handleLogout} 
           />
+        ) : (currentUser.role === USER_ROLES.ADMIN && previewParentStudentId) ? (
+          (() => {
+            const allStudents = data.students || [];
+            const previewStudent = allStudents.find(s => String(s.id) === String(previewParentStudentId)) || allStudents[0];
+            if (!previewStudent) return null;
+            const previewParentUser = {
+              role: USER_ROLES.PARENT,
+              name: previewStudent.parentName || 'Parent',
+              studentId: previewStudent.id,
+              studentName: previewStudent.name,
+              parentPhone: previewStudent.parentPhone
+            };
+            return (
+              <div className="admin-parent-preview-wrapper">
+                <div className="glass-card admin-preview-bar mb-4" style={{
+                  padding: '10px 16px',
+                  background: 'rgba(245, 158, 11, 0.12)',
+                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  borderRadius: '12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px'
+                }}>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="badge" style={{ background: 'rgba(245, 158, 11, 0.25)', color: '#FDE68A', border: '1px solid rgba(245, 158, 11, 0.5)', fontWeight: 700 }}>
+                      👁️ Admin Parent View
+                    </span>
+                    <label className="text-xs text-slate-300 font-semibold" htmlFor="admin-preview-student-select">
+                      Student:
+                    </label>
+                    <select
+                      id="admin-preview-student-select"
+                      className="form-select font-semibold"
+                      style={{ width: 'auto', minWidth: '220px', padding: '5px 10px', fontSize: '0.82rem' }}
+                      value={previewStudent.id}
+                      onChange={(e) => setPreviewParentStudentId(e.target.value)}
+                    >
+                      {allStudents.map(st => {
+                        const clsName = (data.classes || []).find(c => c.code === st.classCode)?.name || st.classCode;
+                        return (
+                          <option key={st.id} value={st.id}>
+                            {st.name} ({clsName} • {st.parentPhone || st.admissionNo})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleSwitchToParentLogin}
+                      title="Log out of Admin and open the Parent Login screen"
+                    >
+                      Parent Login Screen
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setPreviewParentStudentId(null)}
+                    >
+                      ← Back to Admin
+                    </button>
+                  </div>
+                </div>
+                <ParentPortal
+                  key={previewStudent.id}
+                  currentUser={previewParentUser}
+                  data={data}
+                  onLogout={() => setPreviewParentStudentId(null)}
+                />
+              </div>
+            );
+          })()
         ) : (
 
           <>
@@ -582,6 +691,7 @@ export default function App() {
                 admitModalOpen={admitModalOpen}
                 setAdmitModalOpen={setAdmitModalOpen}
                 prefilledStudentData={prefilledStudentData}
+                onPreviewParentPortal={(student) => handleOpenParentPreview(student?.id)}
               />
             )}
 
