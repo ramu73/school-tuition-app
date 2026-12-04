@@ -108,19 +108,19 @@ export async function fetchTuitionDataFromSupabase() {
 
     const classes = (classesRes.data && classesRes.data.length > 0)
       ? classesRes.data.map(c => {
-          let cleanName = (c.display_name || '').replace(/\s*\(SSC\/CBSE\)/gi, '').trim();
-          if (c.code === 'CLASS_10' && (!cleanName || cleanName.toLowerCase().includes('cbse') || cleanName.toLowerCase().includes('ssc'))) {
-            cleanName = 'Class 10';
-          }
-          return {
-            id: c.id,
-            code: c.code,
-            name: cleanName || c.display_name || 'Class 10',
-            category: c.category,
-            defaultFee: Number(c.default_monthly_fee),
-            subjects: INITIAL_CLASSES.find(ic => ic.code === c.code)?.subjects || ['Mathematics', 'English', 'Science', 'Social Studies', 'Telugu', 'Hindi', 'Computer']
-          };
-        })
+        let cleanName = (c.display_name || '').replace(/\s*\(SSC\/CBSE\)/gi, '').trim();
+        if (c.code === 'CLASS_10' && (!cleanName || cleanName.toLowerCase().includes('cbse') || cleanName.toLowerCase().includes('ssc'))) {
+          cleanName = 'Class 10';
+        }
+        return {
+          id: c.id,
+          code: c.code,
+          name: cleanName || c.display_name || 'Class 10',
+          category: c.category,
+          defaultFee: Number(c.default_monthly_fee),
+          subjects: INITIAL_CLASSES.find(ic => ic.code === c.code)?.subjects || ['Mathematics', 'English', 'Science', 'Social Studies', 'Telugu', 'Hindi', 'Computer']
+        };
+      })
       : INITIAL_CLASSES;
 
     // Auto-update CLASS_10 in Supabase class_levels if it still has (SSC/CBSE)
@@ -175,7 +175,7 @@ export async function fetchTuitionDataFromSupabase() {
             if (row.address && typeof row.address === 'string' && row.address.trim().startsWith('{')) {
               meta = JSON.parse(row.address);
             }
-          } catch (e) {}
+          } catch (e) { }
           const isTeacher = row.status === 'TEACHER_INQUIRY' || meta.type === 'TEACHER_APPLICATION';
           map.set(String(row.id), {
             id: row.id,
@@ -396,6 +396,87 @@ export async function fetchTuitionDataFromSupabase() {
   }
 }
 
+// Shared helper to safely upsert attendance rows without PK collisions
+async function upsertAttendanceRows(supabase, records = [], students = [], batches = []) {
+  if (!records || records.length === 0) return { success: true };
+
+  const validStudentIds = new Set((students || []).map(s => String(s.id)));
+  const validBatchIds = new Set((batches || []).map(b => String(b.id)));
+  const cleanRecords = records.filter(a => a && a.studentId !== 'CENTER_WIDE' && a.date && validStudentIds.has(String(a.studentId)));
+  if (cleanRecords.length === 0) return { success: true };
+
+  const uniqueDates = Array.from(new Set(cleanRecords.map(r => r.date)));
+
+  // Fetch existing rows for target dates AND current max DB id in parallel (fast & immune to 1000-row limit)
+  const [existingForDatesRes, maxIdRes] = await Promise.all([
+    uniqueDates.length <= 30
+      ? supabase.from('attendance').select('id, student_id, date').in('date', uniqueDates)
+      : fetchAllRows(supabase, 'attendance', 'id, student_id, date', 'id'),
+    supabase.from('attendance').select('id').order('id', { ascending: false }).limit(1)
+  ]);
+
+  const existingAttMap = new Map();
+  let maxAttDbId = Number(maxIdRes?.data?.[0]?.id || 0);
+  (existingForDatesRes?.data || []).forEach(row => {
+    existingAttMap.set(`${row.student_id}_${row.date}`, row.id);
+    if (Number(row.id) > maxAttDbId) maxAttDbId = Number(row.id);
+  });
+
+  const attRowMap = new Map();
+  cleanRecords.forEach(a => {
+    const student = students?.find(s => String(s.id) === String(a.studentId));
+    const numStudentId = Number(a.studentId) || a.studentId;
+    const numBatchId = (a.batchId && validBatchIds.has(String(a.batchId)))
+      ? (Number(a.batchId) || a.batchId)
+      : (student?.batchId ? (Number(student.batchId) || student.batchId) : null);
+    const key = `${numStudentId}_${a.date}`;
+
+    let rowId = existingAttMap.get(key) || a.id;
+    if (!rowId || (!existingAttMap.has(key) && Number(rowId) <= maxAttDbId)) {
+      maxAttDbId += 1;
+      rowId = maxAttDbId;
+    }
+    if (Number(rowId) > maxAttDbId) maxAttDbId = Number(rowId);
+
+    attRowMap.set(key, {
+      id: rowId,
+      student_id: numStudentId,
+      batch_id: numBatchId,
+      class_code: a.classCode || student?.classCode || 'CLASS_10',
+      date: a.date,
+      status: a.status,
+      remarks: a.remarks || null
+    });
+  });
+
+  const attendanceRows = Array.from(attRowMap.values());
+  const chunkSize = 500;
+  for (let i = 0; i < attendanceRows.length; i += chunkSize) {
+    const chunk = attendanceRows.slice(i, i + chunkSize);
+    const { error: attErr } = await supabase
+      .from('attendance')
+      .upsert(chunk, { onConflict: 'student_id, date' });
+    if (attErr) {
+      console.error('Failed to sync attendance chunk to Supabase:', attErr);
+      return { success: false, error: attErr.message };
+    }
+  }
+
+  return { success: true };
+}
+
+// Fast single/batch attendance save directly to Supabase (avoids full 10-table sync delay)
+export async function syncAttendanceRecordsToSupabase(records = [], students = [], batches = []) {
+  const supabase = getSupabaseClient();
+  if (!supabase) return { success: false, message: 'Supabase client not connected.' };
+  try {
+    return await upsertAttendanceRows(supabase, records, students, batches);
+  } catch (err) {
+    console.error('Error syncing attendance records to Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
 // Sync all data into Supabase PostgreSQL
 export async function syncTuitionDataToSupabase(data) {
   const supabase = getSupabaseClient();
@@ -481,66 +562,7 @@ export async function syncTuitionDataToSupabase(data) {
 
     // 3. Attendance
     if (data.attendance && data.attendance.length > 0) {
-      const validStudentIds = new Set((data.students || []).map(s => String(s.id)));
-      const validBatchIds = new Set((data.batches || []).map(b => String(b.id)));
-
-      // Fetch ALL existing attendance IDs (paginated past 1000 rows) to avoid PK collisions
-      const { data: existingDbAttendance } = await fetchAllRows(
-        supabase,
-        'attendance',
-        'id, student_id, date',
-        'id'
-      );
-
-      const existingAttMap = new Map();
-      let maxAttDbId = 0;
-      (existingDbAttendance || []).forEach(row => {
-        existingAttMap.set(`${row.student_id}_${row.date}`, row.id);
-        if (Number(row.id) > maxAttDbId) maxAttDbId = Number(row.id);
-      });
-
-      const attRowMap = new Map();
-      data.attendance
-        .filter(a => a.studentId !== 'CENTER_WIDE' && a.date && validStudentIds.has(String(a.studentId)))
-        .forEach(a => {
-          const student = data.students?.find(s => String(s.id) === String(a.studentId));
-          const numStudentId = Number(a.studentId) || a.studentId;
-          const numBatchId = (a.batchId && validBatchIds.has(String(a.batchId)))
-            ? (Number(a.batchId) || a.batchId)
-            : (student?.batchId ? (Number(student.batchId) || student.batchId) : null);
-          const key = `${numStudentId}_${a.date}`;
-
-          let rowId = existingAttMap.get(key) || a.id;
-          if (!rowId || (!existingAttMap.has(key) && Number(rowId) <= maxAttDbId)) {
-            maxAttDbId += 1;
-            rowId = maxAttDbId;
-          }
-          if (Number(rowId) > maxAttDbId) maxAttDbId = Number(rowId);
-
-          attRowMap.set(key, {
-            id: rowId,
-            student_id: numStudentId,
-            batch_id: numBatchId,
-            class_code: a.classCode || student?.classCode || 'CLASS_10',
-            date: a.date,
-            status: a.status,
-            remarks: a.remarks || null
-          });
-        });
-
-      const attendanceRows = Array.from(attRowMap.values());
-      if (attendanceRows.length > 0) {
-        const chunkSize = 500;
-        for (let i = 0; i < attendanceRows.length; i += chunkSize) {
-          const chunk = attendanceRows.slice(i, i + chunkSize);
-          const { error: attErr } = await supabase
-            .from('attendance')
-            .upsert(chunk, { onConflict: 'student_id, date' });
-          if (attErr) {
-            console.error('Failed to sync attendance chunk to Supabase:', attErr);
-          }
-        }
-      }
+      await upsertAttendanceRows(supabase, data.attendance, data.students || [], data.batches || []);
     }
 
     // 4. Fees (Omit balance: balance is GENERATED ALWAYS in PostgreSQL)
@@ -623,7 +645,7 @@ export async function syncTuitionDataToSupabase(data) {
         const { data: existingDbMarks } = await supabase
           .from('exam_marks')
           .select('id, exam_id, student_id');
-        
+
         const existingMap = new Map();
         let maxDbId = 0;
         (existingDbMarks || []).forEach(row => {
@@ -859,9 +881,9 @@ export async function updateFeeRecordPaymentInSupabase(studentId, monthYear, amo
     if (monthYear) {
       res = await supabase
         .from('fee_records')
-        .update({ 
-          amount_paid: newPaid, 
-          status: newStatus 
+        .update({
+          amount_paid: newPaid,
+          status: newStatus
         })
         .eq('student_id', sId)
         .ilike('month_year', monthYear.trim())
@@ -872,9 +894,9 @@ export async function updateFeeRecordPaymentInSupabase(studentId, monthYear, amo
     if ((!res || !res.data || res.data.length === 0) && newPaid === 0) {
       res = await supabase
         .from('fee_records')
-        .update({ 
-          amount_paid: 0, 
-          status: 'PENDING' 
+        .update({
+          amount_paid: 0,
+          status: 'PENDING'
         })
         .eq('student_id', sId)
         .gt('amount_paid', 0)

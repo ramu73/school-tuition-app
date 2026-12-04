@@ -222,11 +222,18 @@ export default function Attendance({
   const [absenteeSearchQuery, setAbsenteeSearchQuery] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
 
-  const [saveIndicator, setSaveIndicator] = useState(false);
+  const [saveIndicator, setSaveIndicator] = useState('idle'); // 'idle' | 'saving' | 'saved'
+  const saveTimerRef = React.useRef(null);
 
-  const triggerSaveIndicator = () => {
-    setSaveIndicator(true);
-    setTimeout(() => setSaveIndicator(false), 2200);
+  const runSaveWithIndicator = async (savePromise) => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    setSaveIndicator('saving');
+    try {
+      await Promise.resolve(savePromise);
+    } finally {
+      setSaveIndicator('saved');
+      saveTimerRef.current = setTimeout(() => setSaveIndicator('idle'), 2200);
+    }
   };
 
   // Sunday detection & Extra Class State
@@ -252,7 +259,7 @@ export default function Attendance({
   const isSundayExtraClass = isSelectedDateSunday && (hasSundayRecords || sundayExtraClassActive);
   const isTuitionHoliday = isDeclaredHoliday || (isSelectedDateSunday && !isSundayExtraClass);
 
-  // Helper: Get student status on selected date (Type-safe ID matching)
+  // Helper: Get student status on selected date (Distinguishes explicitly saved records from Pending roll call)
   const getStudentStatus = (studentId) => {
     const record = attendance.find(a => String(a.studentId) === String(studentId) && a.date === selectedDate);
     if (record) return record.status || 'PRESENT';
@@ -262,46 +269,56 @@ export default function Attendance({
     if (isSelectedDateSunday && !isSundayExtraClass) {
       return 'HOLIDAY';
     }
-    return 'PRESENT';
+    return 'PENDING';
   };
 
-  // Explicit Status Setter (Present, Absent, Late) - Saves immediately on 1st click
+  // Explicit Status Setter (Present, Absent, Late) - Atomic functional update + instant 1-row Supabase sync
   const handleSetStatus = (studentId, status) => {
     const student = students.find(s => String(s.id) === String(studentId));
     const targetIdStr = String(student?.id || studentId);
     const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
 
-    const matchingRecords = attendance.filter(a => String(a.studentId) === targetIdStr && a.date === selectedDate);
-    const existing = matchingRecords[0];
-    // Remove any potential duplicates for this (student, date) before setting updated record
-    const updated = attendance.filter(a => !(String(a.studentId) === targetIdStr && a.date === selectedDate));
-
-    if (existing) {
-      updated.push({
-        ...existing,
-        studentId: student?.id || studentId,
-        status,
-        remarks: existing.remarks || remarks,
-        batchId: student?.batchId || existing.batchId
-      });
-    } else {
-      updated.push({
-        id: generateNextId(updated),
-        studentId: student?.id || studentId,
-        classCode: student?.classCode || 'CLASS_10',
-        date: selectedDate,
-        status,
-        remarks,
-        batchId: student?.batchId
-      });
-    }
+    let savedRecord = null;
 
     if (isSelectedDateSunday && !sundayExtraClassActive) {
       setSundayExtraClassActive(true);
     }
 
-    onSaveData({ ...data, attendance: updated });
-    triggerSaveIndicator();
+    const savePromise = onSaveData((prevData) => {
+      const prevAtt = prevData?.attendance || [];
+      const existing = prevAtt.find(a => String(a.studentId) === targetIdStr && a.date === selectedDate);
+      const filtered = prevAtt.filter(a => !(String(a.studentId) === targetIdStr && a.date === selectedDate));
+
+      savedRecord = existing
+        ? {
+            ...existing,
+            studentId: student?.id || studentId,
+            classCode: existing.classCode || student?.classCode || 'CLASS_10',
+            status,
+            remarks: existing.remarks || remarks,
+            batchId: student?.batchId || existing.batchId
+          }
+        : {
+            id: generateNextId(filtered),
+            studentId: student?.id || studentId,
+            classCode: student?.classCode || 'CLASS_10',
+            date: selectedDate,
+            status,
+            remarks,
+            batchId: student?.batchId
+          };
+
+      return {
+        ...prevData,
+        attendance: [...filtered, savedRecord]
+      };
+    }, {
+      get attendanceRecordsOnly() {
+        return savedRecord ? [savedRecord] : null;
+      }
+    });
+
+    runSaveWithIndicator(savePromise);
   };
 
   // 1-Tap Toggle: Present ↔ Absent (Delegates cleanly to handleSetStatus)
@@ -311,54 +328,122 @@ export default function Attendance({
     handleSetStatus(studentId, newStatus);
   };
 
-  // Reset entire batch to Present (or Mark All Attended for Sunday Extra Class)
-  const handleResetAllPresent = () => {
-    let updated = [...attendance];
-    const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
+  // Mark ONLY Pending/Unmarked students in batch as Present (preserves any already-marked Absent/Late students!)
+  const handleMarkPendingPresent = () => {
+    const targetStudents = eligibleBatchStudents.filter(s => getStudentStatus(s.id) === 'PENDING');
+    if (targetStudents.length === 0) return;
 
-    eligibleBatchStudents.forEach(student => {
-      const sIdStr = String(student.id);
-      const existing = updated.find(a => String(a.studentId) === sIdStr && a.date === selectedDate);
-      updated = updated.filter(a => !(String(a.studentId) === sIdStr && a.date === selectedDate));
-      if (existing) {
-        updated.push({
-          ...existing,
-          studentId: student.id,
-          status: 'PRESENT',
-          remarks: existing.remarks || remarks,
-          batchId: student.batchId || existing.batchId
-        });
-      } else {
-        updated.push({
-          id: generateNextId(updated),
-          studentId: student.id,
-          classCode: student.classCode || 'CLASS_10',
-          date: selectedDate,
-          status: 'PRESENT',
-          remarks,
-          batchId: student.batchId
-        });
-      }
-    });
+    const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
+    let createdRecords = [];
 
     if (isSelectedDateSunday && !sundayExtraClassActive) {
       setSundayExtraClassActive(true);
     }
 
-    onSaveData({ ...data, attendance: updated });
-    triggerSaveIndicator();
+    const savePromise = onSaveData((prevData) => {
+      let updated = [...(prevData?.attendance || [])];
+      createdRecords = [];
+
+      targetStudents.forEach(student => {
+        const sIdStr = String(student.id);
+        const existing = updated.find(a => String(a.studentId) === sIdStr && a.date === selectedDate);
+        if (!existing) {
+          const rec = {
+            id: generateNextId(updated),
+            studentId: student.id,
+            classCode: student.classCode || 'CLASS_10',
+            date: selectedDate,
+            status: 'PRESENT',
+            remarks,
+            batchId: student.batchId
+          };
+          updated.push(rec);
+          createdRecords.push(rec);
+        }
+      });
+
+      return {
+        ...prevData,
+        attendance: updated
+      };
+    }, {
+      get attendanceRecordsOnly() {
+        return createdRecords;
+      }
+    });
+
+    runSaveWithIndicator(savePromise);
+  };
+
+  // Reset entire batch to Present (or Mark All Attended for Sunday Extra Class)
+  const handleResetAllPresent = () => {
+    if (eligibleBatchStudents.length === 0) return;
+    if (batchAbsentCount > 0 && !isSelectedDateSunday) {
+      if (!window.confirm(`Reset all ${eligibleBatchStudents.length} students (including ${batchAbsentCount} marked absent) to Present?`)) {
+        return;
+      }
+    }
+
+    const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
+    let affectedRecords = [];
+
+    if (isSelectedDateSunday && !sundayExtraClassActive) {
+      setSundayExtraClassActive(true);
+    }
+
+    const savePromise = onSaveData((prevData) => {
+      let updated = [...(prevData?.attendance || [])];
+      affectedRecords = [];
+
+      eligibleBatchStudents.forEach(student => {
+        const sIdStr = String(student.id);
+        const existing = updated.find(a => String(a.studentId) === sIdStr && a.date === selectedDate);
+        updated = updated.filter(a => !(String(a.studentId) === sIdStr && a.date === selectedDate));
+        const rec = existing
+          ? {
+              ...existing,
+              studentId: student.id,
+              classCode: existing.classCode || student.classCode || 'CLASS_10',
+              status: 'PRESENT',
+              remarks: existing.remarks || remarks,
+              batchId: student.batchId || existing.batchId
+            }
+          : {
+              id: generateNextId(updated),
+              studentId: student.id,
+              classCode: student.classCode || 'CLASS_10',
+              date: selectedDate,
+              status: 'PRESENT',
+              remarks,
+              batchId: student.batchId
+            };
+        updated.push(rec);
+        affectedRecords.push(rec);
+      });
+
+      return {
+        ...prevData,
+        attendance: updated
+      };
+    }, {
+      get attendanceRecordsOnly() {
+        return affectedRecords;
+      }
+    });
+
+    runSaveWithIndicator(savePromise);
   };
 
   // Revert Sunday to default weekly holiday
   const handleRevertSundayHoliday = () => {
     if (window.confirm(`Revert ${formattedSelectedDate} to default Weekly Holiday? Any Sunday extra class attendance records for this date will be cleared.`)) {
       const remainingAttendance = attendance.filter(a => a.date !== selectedDate);
-      onSaveData({ ...data, attendance: remainingAttendance });
+      const p = onSaveData({ ...data, attendance: remainingAttendance });
       deleteAttendanceForDateFromSupabase(selectedDate, false).catch(err => {
         console.warn('Could not delete Sunday extra class rows from Supabase:', err);
       });
       setSundayExtraClassActive(false);
-      triggerSaveIndicator();
+      runSaveWithIndicator(p);
     }
   };
 
@@ -394,8 +479,8 @@ export default function Attendance({
       });
     }
 
-    onSaveData({ ...data, attendance: updated });
-    triggerSaveIndicator();
+    const p = onSaveData({ ...data, attendance: updated });
+    runSaveWithIndicator(p);
     setHolidayModalOpen(false);
   };
 
@@ -408,13 +493,13 @@ export default function Attendance({
       day: 'numeric',
       year: 'numeric'
     });
-    if (window.confirm(`Revert ${dateFormatted} to normal working day? All students will be marked Present by default.`)) {
+    if (window.confirm(`Revert ${dateFormatted} to normal working day? Attendance roll call will be active for this date.`)) {
       const remainingAttendance = attendance.filter(a => !(a.date === targetDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS')));
-      onSaveData({ ...data, attendance: remainingAttendance });
+      const p = onSaveData({ ...data, attendance: remainingAttendance });
       deleteAttendanceForDateFromSupabase(targetDate, true).catch(err => {
         console.warn('Could not delete reverted holiday rows from Supabase:', err);
       });
-      triggerSaveIndicator();
+      runSaveWithIndicator(p);
     }
   };
 
@@ -545,13 +630,16 @@ export default function Attendance({
   const batchAbsentStudents = eligibleBatchStudents.filter(s => getStudentStatus(s.id) === 'ABSENT');
   const batchLateStudents = eligibleBatchStudents.filter(s => getStudentStatus(s.id) === 'LATE');
   const batchPresentStudents = eligibleBatchStudents.filter(s => getStudentStatus(s.id) === 'PRESENT');
+  const batchPendingStudents = isTuitionHoliday ? [] : eligibleBatchStudents.filter(s => getStudentStatus(s.id) === 'PENDING');
   const batchPresentCount = isTuitionHoliday ? 0 : batchPresentStudents.length;
   const batchAbsentCount = isTuitionHoliday ? 0 : batchAbsentStudents.length;
   const batchLateCount = isTuitionHoliday ? 0 : batchLateStudents.length;
+  const batchPendingCount = isTuitionHoliday ? 0 : batchPendingStudents.length;
+  const batchMarkedCount = batchPresentCount + batchAbsentCount + batchLateCount;
   const batchAttendedCount = batchPresentCount + batchLateCount;
-  const batchAttendancePercentage = eligibleBatchStudents.length > 0 
-    ? (isTuitionHoliday ? null : Math.round((batchAttendedCount / eligibleBatchStudents.length) * 100))
-    : 100;
+  const batchAttendancePercentage = batchMarkedCount > 0 
+    ? (isTuitionHoliday ? null : Math.round((batchAttendedCount / batchMarkedCount) * 100))
+    : null;
 
   const displayBatchStudents = eligibleBatchStudents;
 
@@ -584,18 +672,22 @@ export default function Attendance({
                 ? 'All Absentees Register'
                 : 'Daily Roll Call'}
             </h1>
-            {saveIndicator && (
-              <span className="save-badge-pill animate-fade-in">
-                <Check size={13} /> Auto-Saved ✓
+            {saveIndicator === 'saving' ? (
+              <span className="save-badge-pill saving animate-fade-in">
+                <Clock size={13} /> Saving to Cloud...
               </span>
-            )}
+            ) : saveIndicator === 'saved' ? (
+              <span className="save-badge-pill animate-fade-in">
+                <Check size={13} /> Saved to Cloud ✓
+              </span>
+            ) : null}
           </div>
           <p className="page-subtitle mb-0">
             {currentViewMode === 'calendar'
               ? 'Monthly calendar schedule, declared tuition holidays, and Sunday extra classes.'
               : currentViewMode === 'all-absentees'
               ? 'Consolidated single view of every student marked absent across all classes and batches.'
-              : 'Fast roll call: All students default to Present. Tap any student to mark them Absent.'}
+              : 'Tap Present, Absent, or Late on any student — each tap saves immediately to Cloud.'}
           </p>
         </div>
 
@@ -1283,8 +1375,25 @@ export default function Attendance({
                   <span>Late: <strong>{batchLateCount}</strong></span>
                 </div>
               )}
+              {batchPendingCount > 0 && !isTuitionHoliday && (
+                <div className="stat-pill stat-pending">
+                  <Clock size={15} />
+                  <span>Pending: <strong>{batchPendingCount}</strong></span>
+                </div>
+              )}
               <div className="stat-pill stat-rate">
-                <span>Turnout: <strong>{isSelectedDateSunday && !isSundayExtraClass ? 'Weekly Off' : `${batchAttendancePercentage}%`}</strong></span>
+                <span>
+                  Turnout:{' '}
+                  <strong>
+                    {isSelectedDateSunday && !isSundayExtraClass
+                      ? 'Weekly Off'
+                      : isDeclaredHoliday
+                      ? 'Holiday'
+                      : batchAttendancePercentage !== null
+                      ? `${batchAttendancePercentage}%`
+                      : 'Not Marked'}
+                  </strong>
+                </span>
               </div>
 
               <div className="batch-actions-right ml-auto flex items-center gap-2">
@@ -1302,19 +1411,74 @@ export default function Attendance({
                   <span>{isDeclaredHoliday ? 'Holiday Set' : 'Declare Holiday'}</span>
                 </button>
 
-                <button 
-                  type="button"
-                  className="btn btn-primary btn-sm flex items-center gap-1.5"
-                  onClick={handleResetAllPresent}
-                  title={isDeclaredHoliday ? "Revert holiday first before marking attendance" : (isSelectedDateSunday ? "Mark all students in this batch as attended extra class" : "Save all students in this batch as Present with 1 click")}
-                  disabled={eligibleBatchStudents.length === 0 || isDeclaredHoliday}
-                  style={{ background: '#10B981', borderColor: '#059669', color: '#FFFFFF', fontWeight: 600, opacity: (eligibleBatchStudents.length === 0 || isDeclaredHoliday) ? 0.5 : 1 }}
-                >
-                  <Check size={14} />
-                  <span>{isSelectedDateSunday ? 'Mark All Attended' : '✓ Mark Batch All Present'}</span>
-                </button>
+                {batchPendingCount > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm flex items-center gap-1.5"
+                    onClick={handleMarkPendingPresent}
+                    title="Save all unmarked pending students in this batch as Present (keeps existing Absent/Late marks intact)"
+                    disabled={eligibleBatchStudents.length === 0 || isDeclaredHoliday}
+                    style={{ background: '#10B981', borderColor: '#059669', color: '#FFFFFF', fontWeight: 600, opacity: (eligibleBatchStudents.length === 0 || isDeclaredHoliday) ? 0.5 : 1 }}
+                  >
+                    <Check size={14} />
+                    <span>
+                      {isSelectedDateSunday
+                        ? 'Mark Pending Attended'
+                        : batchPendingCount === eligibleBatchStudents.length
+                        ? '✓ Mark Batch All Present'
+                        : `✓ Mark Remaining ${batchPendingCount} Present`}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm flex items-center gap-1.5"
+                    onClick={handleResetAllPresent}
+                    title="Reset all students in this batch to Present"
+                    disabled={eligibleBatchStudents.length === 0 || isDeclaredHoliday}
+                    style={{ opacity: (eligibleBatchStudents.length === 0 || isDeclaredHoliday) ? 0.5 : 1 }}
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reset All Present</span>
+                  </button>
+                )}
               </div>
             </div>
+
+            {/* Smart Batch Roll-Call Status Banner */}
+            {!isTuitionHoliday && eligibleBatchStudents.length > 0 && (
+              <div className={`rollcall-status-banner mt-3 ${batchPendingCount > 0 ? 'status-pending' : 'status-complete'}`}>
+                <div className="flex items-center gap-2">
+                  {batchPendingCount > 0 ? (
+                    <>
+                      <Clock size={15} className="text-amber flex-shrink-0" />
+                      <span className="text-xs font-medium text-white">
+                        <strong>{batchPendingCount} of {eligibleBatchStudents.length}</strong> students in{' '}
+                        <strong>{currentBatch?.name || 'this batch'}</strong> are pending roll call for {formattedSelectedDate}.
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCheck size={16} className="text-emerald flex-shrink-0" />
+                      <span className="text-xs font-semibold text-emerald">
+                        Batch Roll Call Complete — All {eligibleBatchStudents.length} students saved for {formattedSelectedDate}
+                        {batchAbsentCount > 0 ? ` (${batchPresentCount} Present, ${batchAbsentCount} Absent${batchLateCount > 0 ? `, ${batchLateCount} Late` : ''})` : ''}
+                      </span>
+                    </>
+                  )}
+                </div>
+                {batchPendingCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-success"
+                    onClick={handleMarkPendingPresent}
+                    style={{ background: '#10B981', borderColor: '#059669', color: '#FFFFFF', fontWeight: 700, padding: '4px 10px' }}
+                  >
+                    ✓ Save {batchPendingCount === eligibleBatchStudents.length ? 'All' : `Remaining ${batchPendingCount}`} Present
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Quick Absentees Tray (Chips list for rapid visual confirmation & 1-tap undo) */}
             {batchAbsentStudents.length > 0 && (
@@ -1461,8 +1625,10 @@ export default function Attendance({
                       ) : (
                         displayBatchStudents.map((student) => {
                           const status = getStudentStatus(student.id);
+                          const isPresent = status === 'PRESENT';
                           const isAbsent = status === 'ABSENT';
                           const isLate = status === 'LATE';
+                          const isPending = status === 'PENDING';
                           const sClass = classes.find(c => c.code === student.classCode);
 
                           return (
@@ -1488,7 +1654,7 @@ export default function Attendance({
                                 <div className="attendance-pills-group flex items-center justify-center gap-1">
                                   <button
                                     type="button"
-                                    className={`btn-pill-status pill-present ${!isAbsent && !isLate ? 'active' : ''}`}
+                                    className={`btn-pill-status pill-present ${isPresent ? 'active' : ''}`}
                                     onClick={() => handleSetStatus(student.id, 'PRESENT')}
                                     title="Mark Present (saves immediately on 1st click)"
                                   >
@@ -1521,13 +1687,15 @@ export default function Attendance({
                               {/* Status Badge */}
                               <td>
                                 {isAbsent ? (
-                                  <span className="badge badge-danger">Absent</span>
+                                  <span className="badge badge-danger">✕ Absent</span>
                                 ) : isLate ? (
-                                  <span className="badge badge-warning">Late</span>
+                                  <span className="badge badge-warning">⏰ Late</span>
+                                ) : isPending ? (
+                                  <span className="badge badge-pending">⏳ Pending</span>
                                 ) : isSelectedDateSunday ? (
                                   <span className="badge badge-extra-class">⚡ Attended (Extra)</span>
                                 ) : (
-                                  <span className="badge badge-success">Present</span>
+                                  <span className="badge badge-success">✓ Present</span>
                                 )}
                               </td>
                             </tr>
@@ -1879,15 +2047,15 @@ export default function Attendance({
           announcements={data?.announcements || []}
           currentUser={currentUser}
           onSaveData={({ attendance: updatedAtt, announcements: updatedAnn }) => {
-            onSaveData({
+            const p = onSaveData({
               ...data,
               attendance: updatedAtt,
               announcements: updatedAnn
             });
-            triggerSaveIndicator();
+            runSaveWithIndicator(p);
           }}
           onHolidayDeclared={() => {
-            triggerSaveIndicator();
+            runSaveWithIndicator(Promise.resolve());
           }}
         />
       )}
@@ -1900,6 +2068,39 @@ export default function Attendance({
           background: rgba(245, 158, 11, 0.25);
           color: #FDE68A;
           border: 1px solid rgba(245, 158, 11, 0.45);
+        }
+        .badge-pending {
+          background: rgba(148, 163, 184, 0.14);
+          color: #CBD5E1;
+          border: 1px dashed rgba(148, 163, 184, 0.45);
+          font-weight: 600;
+        }
+        .save-badge-pill.saving {
+          background: rgba(245, 158, 11, 0.2);
+          border-color: rgba(245, 158, 11, 0.45);
+          color: #FCD34D;
+        }
+        .stat-pill.stat-pending {
+          background: rgba(245, 158, 11, 0.12);
+          border-color: rgba(245, 158, 11, 0.35);
+          color: #FCD34D;
+        }
+        .rollcall-status-banner {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          flex-wrap: wrap;
+          padding: 10px 14px;
+          border-radius: var(--radius-md);
+        }
+        .rollcall-status-banner.status-pending {
+          background: rgba(245, 158, 11, 0.1);
+          border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+        .rollcall-status-banner.status-complete {
+          background: rgba(16, 185, 129, 0.1);
+          border: 1px solid rgba(16, 185, 129, 0.3);
         }
 
         /* Holiday Declared Banner */

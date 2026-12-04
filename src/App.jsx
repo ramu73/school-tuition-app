@@ -18,7 +18,7 @@ import SessionExpiryModal from './components/SessionExpiryModal';
 import { useSessionManager } from './hooks/useSessionManager';
 import { getStoredData, saveStoredData, getSupabaseConfig, getEmptyTuitionData } from './lib/storage';
 import { getStoredInquiries, fetchInquiriesFromSupabase } from './lib/inquiries';
-import { getSupabaseClient, fetchTuitionDataFromSupabase, syncTuitionDataToSupabase, fetchStaffAccountsFromSupabase } from './lib/supabase';
+import { getSupabaseClient, fetchTuitionDataFromSupabase, syncTuitionDataToSupabase, syncAttendanceRecordsToSupabase, fetchStaffAccountsFromSupabase } from './lib/supabase';
 import { getAuthSession, setAuthSession, clearAuthSession, getStaffAccounts, USER_ROLES, canAccessTab, hasPermission, PERMISSIONS } from './lib/auth';
 import { logger } from './lib/logger';
 import { Capacitor } from '@capacitor/core';
@@ -91,6 +91,10 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(getAuthSession);
   const [activeTab, setActiveTab] = useState(getAuthSession()?.role === USER_ROLES.PARENT ? 'parent-portal' : 'dashboard');
   const [data, setData] = useState(getStoredData);
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
   const [selectedClassFilter, setSelectedClassFilter] = useState('ALL');
   const [attendanceViewMode, setAttendanceViewMode] = useState('all-absentees');
   const [selectedAttendanceBatchId, setSelectedAttendanceBatchId] = useState('');
@@ -422,16 +426,29 @@ export default function App() {
     };
   }, [isSupabaseLive, handleStaffChange]);
 
-  const handleSaveData = async (updatedData) => {
-    setData(updatedData);
-    saveStoredData(updatedData);
+  const handleSaveData = async (updatedDataOrUpdater, options = {}) => {
+    const nextData = typeof updatedDataOrUpdater === 'function'
+      ? updatedDataOrUpdater(dataRef.current)
+      : updatedDataOrUpdater;
+
+    dataRef.current = nextData;
+    setData(nextData);
+    saveStoredData(nextData);
 
     const config = getSupabaseConfig();
     if (config.isConnected) {
       pendingSyncCountRef.current += 1;
       setIsSyncing(true);
       try {
-        await syncTuitionDataToSupabase(updatedData);
+        if (options?.attendanceRecordsOnly) {
+          await syncAttendanceRecordsToSupabase(
+            options.attendanceRecordsOnly,
+            nextData.students,
+            nextData.batches
+          );
+        } else {
+          await syncTuitionDataToSupabase(nextData);
+        }
         lastLocalSyncTimeRef.current = Date.now();
       } catch (err) {
         console.error('Failed to sync to Supabase:', err);

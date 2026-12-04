@@ -136,15 +136,12 @@ export default function Dashboard({
   });
   const todayAbsentees = todayAttendance.filter(a => a.status === 'ABSENT');
   const todayAbsenteesCount = todayAbsentees.length;
-  const hasTodayRollCall = todayAttendance.some(a => a.status === 'PRESENT' || a.status === 'ABSENT' || a.status === 'LATE');
   const explicitPresentCount = todayAttendance.filter(a => a.status === 'PRESENT' || a.status === 'LATE').length;
-  // On working days, enrolled students default to Present unless marked Absent
-  const presentCount = isTodaySunday
-    ? explicitPresentCount
-    : (hasTodayRollCall ? Math.max(0, totalStudents - todayAbsenteesCount) : 0);
-  const attendanceRate = isTodaySunday
-    ? (todayAttendance.length > 0 ? Math.round((explicitPresentCount / todayAttendance.length) * 100) : 0)
-    : (hasTodayRollCall && totalStudents > 0 ? Math.round((presentCount / totalStudents) * 100) : 0);
+  const todayMarkedCount = explicitPresentCount + todayAbsenteesCount;
+  const presentCount = explicitPresentCount;
+  const attendanceRate = todayMarkedCount > 0
+    ? Math.round((explicitPresentCount / todayMarkedCount) * 100)
+    : 0;
 
   // Universal Financial Summary (Admin Only)
   const currentMonth = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
@@ -409,9 +406,9 @@ export default function Dashboard({
           <div className="kpi-value">
             {isTodayHoliday ? (
               <span style={{ fontSize: '1.2rem', color: '#FBBF24' }}>Holiday</span>
-            ) : isTodaySunday && todayAttendance.length === 0 ? (
+            ) : isTodaySunday && todayMarkedCount === 0 ? (
               <span style={{ fontSize: '1.25rem', color: '#A5B4FC' }}>Sunday Off</span>
-            ) : todayAttendance.length > 0 ? (
+            ) : todayMarkedCount > 0 ? (
               `${attendanceRate}%`
             ) : (
               'Not Marked'
@@ -422,10 +419,12 @@ export default function Dashboard({
               <span className="kpi-tag tag-warning" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#FBBF24', border: '1px solid rgba(245, 158, 11, 0.4)', fontWeight: 600 }}>
                 🌴 {todayHolidayTitle}
               </span>
-            ) : isTodaySunday && todayAttendance.length === 0 ? (
+            ) : isTodaySunday && todayMarkedCount === 0 ? (
               <span className="kpi-tag tag-sky">🌴 Weekly Holiday</span>
             ) : (
-              <span className="kpi-tag tag-success">{presentCount} Present</span>
+              <span className="kpi-tag tag-success">
+                {presentCount} Present{!isTodaySunday && totalStudents > 0 ? ` (${todayMarkedCount}/${totalStudents} Marked)` : ''}
+              </span>
             )}
             {isTodayHoliday ? (
               <button 
@@ -440,7 +439,7 @@ export default function Dashboard({
               >
                 Manage Holiday
               </button>
-            ) : isTodaySunday && todayAttendance.length > 0 ? (
+            ) : isTodaySunday && todayMarkedCount > 0 ? (
               <span className="kpi-tag tag-success" style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34D399', fontWeight: 600 }}>
                 ⚡ Extra Class
               </span>
