@@ -45,6 +45,32 @@ export async function testSupabaseConnection(url, anonKey) {
   }
 }
 
+// Paginated fetch helper to bypass Supabase/PostgREST 1,000-row default limit
+async function fetchAllRows(supabase, table, columns = '*', orderBy = 'id') {
+  const pageSize = 1000;
+  let all = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from(table)
+      .select(columns)
+      .order(orderBy, { ascending: true })
+      .range(from, from + pageSize - 1);
+
+    if (error) {
+      return { data: all.length > 0 ? all : null, error };
+    }
+    if (!data || data.length === 0) break;
+
+    all = all.concat(data);
+    if (data.length < pageSize) break;
+    from += pageSize;
+  }
+
+  return { data: all, error: null };
+}
+
 // Fetch all data from Supabase PostgreSQL
 export async function fetchTuitionDataFromSupabase() {
   const supabase = getSupabaseClient();
@@ -63,12 +89,12 @@ export async function fetchTuitionDataFromSupabase() {
     ] = await Promise.all([
       supabase.from('class_levels').select('*').order('id'),
       supabase.from('batches').select('*').order('id'),
-      supabase.from('students').select('*').order('id'),
-      supabase.from('attendance').select('*').order('id'),
-      supabase.from('fee_records').select('*').order('id'),
-      supabase.from('payment_receipts').select('*').order('id'),
-      supabase.from('exams').select('*').order('id'),
-      supabase.from('exam_marks').select('*').order('id')
+      fetchAllRows(supabase, 'students'),
+      fetchAllRows(supabase, 'attendance'),
+      fetchAllRows(supabase, 'fee_records'),
+      fetchAllRows(supabase, 'payment_receipts'),
+      fetchAllRows(supabase, 'exams'),
+      fetchAllRows(supabase, 'exam_marks')
     ]);
 
     if (studentsRes.error) {
@@ -457,26 +483,63 @@ export async function syncTuitionDataToSupabase(data) {
     if (data.attendance && data.attendance.length > 0) {
       const validStudentIds = new Set((data.students || []).map(s => String(s.id)));
       const validBatchIds = new Set((data.batches || []).map(b => String(b.id)));
-      const attendanceRows = data.attendance
-        .filter(a => a.studentId !== 'CENTER_WIDE' && validStudentIds.has(String(a.studentId)))
-        .map(a => {
+
+      // Fetch ALL existing attendance IDs (paginated past 1000 rows) to avoid PK collisions
+      const { data: existingDbAttendance } = await fetchAllRows(
+        supabase,
+        'attendance',
+        'id, student_id, date',
+        'id'
+      );
+
+      const existingAttMap = new Map();
+      let maxAttDbId = 0;
+      (existingDbAttendance || []).forEach(row => {
+        existingAttMap.set(`${row.student_id}_${row.date}`, row.id);
+        if (Number(row.id) > maxAttDbId) maxAttDbId = Number(row.id);
+      });
+
+      const attRowMap = new Map();
+      data.attendance
+        .filter(a => a.studentId !== 'CENTER_WIDE' && a.date && validStudentIds.has(String(a.studentId)))
+        .forEach(a => {
           const student = data.students?.find(s => String(s.id) === String(a.studentId));
           const numStudentId = Number(a.studentId) || a.studentId;
-          const numBatchId = (a.batchId && validBatchIds.has(String(a.batchId))) 
-            ? (Number(a.batchId) || a.batchId) 
+          const numBatchId = (a.batchId && validBatchIds.has(String(a.batchId)))
+            ? (Number(a.batchId) || a.batchId)
             : (student?.batchId ? (Number(student.batchId) || student.batchId) : null);
-          return {
-            id: a.id,
+          const key = `${numStudentId}_${a.date}`;
+
+          let rowId = existingAttMap.get(key) || a.id;
+          if (!rowId || (!existingAttMap.has(key) && Number(rowId) <= maxAttDbId)) {
+            maxAttDbId += 1;
+            rowId = maxAttDbId;
+          }
+          if (Number(rowId) > maxAttDbId) maxAttDbId = Number(rowId);
+
+          attRowMap.set(key, {
+            id: rowId,
             student_id: numStudentId,
             batch_id: numBatchId,
             class_code: a.classCode || student?.classCode || 'CLASS_10',
             date: a.date,
             status: a.status,
             remarks: a.remarks || null
-          };
+          });
         });
+
+      const attendanceRows = Array.from(attRowMap.values());
       if (attendanceRows.length > 0) {
-        await supabase.from('attendance').upsert(attendanceRows, { onConflict: 'student_id, date' });
+        const chunkSize = 500;
+        for (let i = 0; i < attendanceRows.length; i += chunkSize) {
+          const chunk = attendanceRows.slice(i, i + chunkSize);
+          const { error: attErr } = await supabase
+            .from('attendance')
+            .upsert(chunk, { onConflict: 'student_id, date' });
+          if (attErr) {
+            console.error('Failed to sync attendance chunk to Supabase:', attErr);
+          }
+        }
       }
     }
 
@@ -761,6 +824,24 @@ export async function deleteExamFromSupabase(examId) {
     return { success: true };
   } catch (err) {
     console.error('Error deleting exam from Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+// Delete attendance rows for a specific date (used when reverting Declared Holiday or Sunday Extra Class)
+export async function deleteAttendanceForDateFromSupabase(targetDate, holidayOnly = false) {
+  const supabase = getSupabaseClient();
+  if (!supabase || !targetDate) return { success: false };
+  try {
+    let query = supabase.from('attendance').delete().eq('date', targetDate);
+    if (holidayOnly) {
+      query = query.in('status', ['HOLIDAY', 'NO_CLASS']);
+    }
+    const { error } = await query;
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.error('Error deleting attendance rows for date from Supabase:', err);
     return { success: false, error: err.message };
   }
 }

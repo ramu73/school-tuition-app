@@ -264,6 +264,12 @@ export function saveSupabaseConfig(config) {
   window.dispatchEvent(new CustomEvent('tuition-supabase-config-changed', { detail: config }));
 }
 
+// Format a Date object as local YYYY-MM-DD (avoids UTC shift issues in IST / non-UTC timezones)
+export function getLocalDateStr(d = new Date()) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 // Generate clean positive integer IDs (< 2 billion) for PostgreSQL SERIAL compatibility
 export function generateNextId(items = []) {
   if (!items || items.length === 0) return 1;

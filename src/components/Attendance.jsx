@@ -22,7 +22,8 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-import { generateNextId } from '../lib/storage';
+import { generateNextId, getLocalDateStr } from '../lib/storage';
+import { deleteAttendanceForDateFromSupabase } from '../lib/supabase';
 import { USER_ROLES } from '../lib/auth';
 import DeclareHolidayModal from './DeclareHolidayModal';
 
@@ -77,11 +78,11 @@ export default function Attendance({
     if (onViewModeChange) onViewModeChange(mode);
   };
 
-  // Date selection (Defaults to Today)
-  const todayDateStr = new Date().toISOString().split('T')[0];
+  // Date selection (Defaults to Today in local timezone)
+  const todayDateStr = getLocalDateStr();
   const yesterdayDateObj = new Date();
   yesterdayDateObj.setDate(yesterdayDateObj.getDate() - 1);
-  const yesterdayDateStr = yesterdayDateObj.toISOString().split('T')[0];
+  const yesterdayDateStr = getLocalDateStr(yesterdayDateObj);
 
   const [selectedDate, setSelectedDate] = useState(todayDateStr);
 
@@ -267,22 +268,27 @@ export default function Attendance({
   // Explicit Status Setter (Present, Absent, Late) - Saves immediately on 1st click
   const handleSetStatus = (studentId, status) => {
     const student = students.find(s => String(s.id) === String(studentId));
-    const existingIndex = attendance.findIndex(a => String(a.studentId) === String(studentId) && a.date === selectedDate);
-    let updated = [...attendance];
+    const targetIdStr = String(student?.id || studentId);
     const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
 
-    if (existingIndex >= 0) {
-      updated[existingIndex] = {
-        ...updated[existingIndex],
+    const matchingRecords = attendance.filter(a => String(a.studentId) === targetIdStr && a.date === selectedDate);
+    const existing = matchingRecords[0];
+    // Remove any potential duplicates for this (student, date) before setting updated record
+    const updated = attendance.filter(a => !(String(a.studentId) === targetIdStr && a.date === selectedDate));
+
+    if (existing) {
+      updated.push({
+        ...existing,
         studentId: student?.id || studentId,
         status,
-        remarks: updated[existingIndex].remarks || remarks,
-        batchId: student?.batchId || updated[existingIndex]?.batchId
-      };
+        remarks: existing.remarks || remarks,
+        batchId: student?.batchId || existing.batchId
+      });
     } else {
       updated.push({
         id: generateNextId(updated),
         studentId: student?.id || studentId,
+        classCode: student?.classCode || 'CLASS_10',
         date: selectedDate,
         status,
         remarks,
@@ -311,17 +317,22 @@ export default function Attendance({
     const remarks = isSelectedDateSunday ? 'Sunday Extra Class' : '';
 
     eligibleBatchStudents.forEach(student => {
-      const existingIndex = updated.findIndex(a => String(a.studentId) === String(student.id) && a.date === selectedDate);
-      if (existingIndex >= 0) {
-        updated[existingIndex] = { 
-          ...updated[existingIndex], 
+      const sIdStr = String(student.id);
+      const existing = updated.find(a => String(a.studentId) === sIdStr && a.date === selectedDate);
+      updated = updated.filter(a => !(String(a.studentId) === sIdStr && a.date === selectedDate));
+      if (existing) {
+        updated.push({
+          ...existing,
+          studentId: student.id,
           status: 'PRESENT',
-          remarks: updated[existingIndex].remarks || remarks
-        };
+          remarks: existing.remarks || remarks,
+          batchId: student.batchId || existing.batchId
+        });
       } else {
         updated.push({
           id: generateNextId(updated),
           studentId: student.id,
+          classCode: student.classCode || 'CLASS_10',
           date: selectedDate,
           status: 'PRESENT',
           remarks,
@@ -343,6 +354,9 @@ export default function Attendance({
     if (window.confirm(`Revert ${formattedSelectedDate} to default Weekly Holiday? Any Sunday extra class attendance records for this date will be cleared.`)) {
       const remainingAttendance = attendance.filter(a => a.date !== selectedDate);
       onSaveData({ ...data, attendance: remainingAttendance });
+      deleteAttendanceForDateFromSupabase(selectedDate, false).catch(err => {
+        console.warn('Could not delete Sunday extra class rows from Supabase:', err);
+      });
       setSundayExtraClassActive(false);
       triggerSaveIndicator();
     }
@@ -397,6 +411,9 @@ export default function Attendance({
     if (window.confirm(`Revert ${dateFormatted} to normal working day? All students will be marked Present by default.`)) {
       const remainingAttendance = attendance.filter(a => !(a.date === targetDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS')));
       onSaveData({ ...data, attendance: remainingAttendance });
+      deleteAttendanceForDateFromSupabase(targetDate, true).catch(err => {
+        console.warn('Could not delete reverted holiday rows from Supabase:', err);
+      });
       triggerSaveIndicator();
     }
   };
@@ -414,7 +431,7 @@ export default function Attendance({
           const student = accessibleStudents.find(s => String(s.id) === String(record.studentId));
           if (!student || student.status !== 'ACTIVE') return null;
           const studentClass = classes.find(c => c.code === student.classCode);
-          const studentBatch = batches.find(b => b.id === (record.batchId || student.batchId));
+          const studentBatch = batches.find(b => String(b.id) === String(record.batchId || student.batchId));
           return {
             ...student,
             attendanceRecordId: record.id,
@@ -531,8 +548,9 @@ export default function Attendance({
   const batchPresentCount = isTuitionHoliday ? 0 : batchPresentStudents.length;
   const batchAbsentCount = isTuitionHoliday ? 0 : batchAbsentStudents.length;
   const batchLateCount = isTuitionHoliday ? 0 : batchLateStudents.length;
+  const batchAttendedCount = batchPresentCount + batchLateCount;
   const batchAttendancePercentage = eligibleBatchStudents.length > 0 
-    ? (isTuitionHoliday ? null : Math.round((batchPresentCount / eligibleBatchStudents.length) * 100))
+    ? (isTuitionHoliday ? null : Math.round((batchAttendedCount / eligibleBatchStudents.length) * 100))
     : 100;
 
   const displayBatchStudents = eligibleBatchStudents;
@@ -1214,7 +1232,25 @@ export default function Attendance({
 
               {/* Date Picker */}
               <div className="form-group mb-0">
-                <label className="form-label">Attendance Date</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="form-label mb-0">Attendance Date</label>
+                  <div className="quick-date-pills">
+                    <button
+                      type="button"
+                      className={`quick-date-btn ${selectedDate === todayDateStr ? 'active' : ''}`}
+                      onClick={() => setSelectedDate(todayDateStr)}
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      className={`quick-date-btn ${selectedDate === yesterdayDateStr ? 'active' : ''}`}
+                      onClick={() => setSelectedDate(yesterdayDateStr)}
+                    >
+                      Yesterday
+                    </button>
+                  </div>
+                </div>
                 <div className="date-input-box">
                   <Calendar size={16} className="date-icon" />
                   <input 
@@ -1270,9 +1306,9 @@ export default function Attendance({
                   type="button"
                   className="btn btn-primary btn-sm flex items-center gap-1.5"
                   onClick={handleResetAllPresent}
-                  title={isSelectedDateSunday ? "Mark all students in this batch as attended extra class" : "Save all students in this batch as Present with 1 click"}
-                  disabled={eligibleBatchStudents.length === 0}
-                  style={{ background: '#10B981', borderColor: '#059669', color: '#FFFFFF', fontWeight: 600 }}
+                  title={isDeclaredHoliday ? "Revert holiday first before marking attendance" : (isSelectedDateSunday ? "Mark all students in this batch as attended extra class" : "Save all students in this batch as Present with 1 click")}
+                  disabled={eligibleBatchStudents.length === 0 || isDeclaredHoliday}
+                  style={{ background: '#10B981', borderColor: '#059669', color: '#FFFFFF', fontWeight: 600, opacity: (eligibleBatchStudents.length === 0 || isDeclaredHoliday) ? 0.5 : 1 }}
                 >
                   <Check size={14} />
                   <span>{isSelectedDateSunday ? 'Mark All Attended' : '✓ Mark Batch All Present'}</span>

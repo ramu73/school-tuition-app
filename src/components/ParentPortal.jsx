@@ -30,7 +30,7 @@ import {
   Check
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
-import { calculateStudentGoalProgress } from '../lib/storage';
+import { calculateStudentGoalProgress, getLocalDateStr } from '../lib/storage';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import HayagrivaLogo from './HayagrivaLogo';
 
@@ -157,7 +157,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
   const studentClass = classes.find(c => c.code === currentStudent?.classCode);
   const studentBatch = batches.find(b => b.id === currentStudent?.batchId);
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateStr();
   const admissionDateStr = (currentStudent?.admissionDate || currentStudent?.joiningDate || '').split('T')[0];
 
   // Calendar calculations for selected month
@@ -175,7 +175,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
   const studentAttendanceMap = useMemo(() => {
     const map = new Map();
     (attendance || []).forEach(a => {
-      if (a.studentId === currentStudent?.id && a.date) {
+      if (String(a.studentId) === String(currentStudent?.id) && a.date) {
         map.set(a.date, a);
       }
     });
@@ -257,7 +257,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
     while (curr <= end) {
       const dayOfWeek = curr.getDay();
       const isSun = dayOfWeek === 0;
-      const dStr = curr.toISOString().split('T')[0];
+      const dStr = getLocalDateStr(curr);
       const rec = studentAttendanceMap.get(dStr);
       const centerHol = centerHolidayMap.get(dStr);
       const isHol = Boolean(centerHol) || (rec && (rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS'));
@@ -283,7 +283,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
     let daysChecked = 0;
     while (daysChecked < 30 && recent.length < 12) {
       const dayOfWeek = checkDate.getDay();
-      const dStr = checkDate.toISOString().split('T')[0];
+      const dStr = getLocalDateStr(checkDate);
       const rec = studentAttendanceMap.get(dStr);
       const centerHol = centerHolidayMap.get(dStr);
       const isHol = Boolean(centerHol) || (rec && (rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS'));

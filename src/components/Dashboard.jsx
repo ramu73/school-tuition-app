@@ -24,6 +24,7 @@ import {
 import HayagrivaLogo from './HayagrivaLogo';
 import DeclareHolidayModal from './DeclareHolidayModal';
 import { calculateStudentFeeCycle, generateFeeReminderWhatsAppUrl, computeFinancialSummary } from '../lib/feeCycle';
+import { getLocalDateStr } from '../lib/storage';
 import { USER_ROLES } from '../lib/auth';
 
 function getDayOrdinal(day) {
@@ -120,27 +121,30 @@ export default function Dashboard({
   const totalStudents = activeStudents.length;
   const inactiveStudentsCount = inactiveStudents.length;
 
-  // Today's attendance (scoped to teacher's students if teacher)
+  // Today's attendance (scoped to teacher's active students if teacher)
   const todayDateObj = new Date();
   const isTodaySunday = todayDateObj.getDay() === 0;
-  const todayStr = todayDateObj.toISOString().split('T')[0];
+  const todayStr = getLocalDateStr(todayDateObj);
   const todayHolidayRec = attendance.find(a => a.date === todayStr && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS'));
   const isTodayHoliday = Boolean(todayHolidayRec);
   const todayHolidayTitle = todayHolidayRec?.remarks || 'Tuition Holiday';
 
+  const activeStudentIdSet = new Set(activeStudents.map(s => String(s.id)));
   const todayAttendance = attendance.filter(a => {
     if (a.date !== todayStr) return false;
-    if (isTeacher) {
-      return accessibleStudents.some(s => s.id === a.studentId);
-    }
-    return true;
+    return activeStudentIdSet.has(String(a.studentId));
   });
   const todayAbsentees = todayAttendance.filter(a => a.status === 'ABSENT');
   const todayAbsenteesCount = todayAbsentees.length;
-  const presentCount = todayAttendance.filter(a => a.status === 'PRESENT').length;
-  const attendanceRate = todayAttendance.length > 0 
-    ? Math.round((presentCount / todayAttendance.length) * 100) 
-    : 0;
+  const hasTodayRollCall = todayAttendance.some(a => a.status === 'PRESENT' || a.status === 'ABSENT' || a.status === 'LATE');
+  const explicitPresentCount = todayAttendance.filter(a => a.status === 'PRESENT' || a.status === 'LATE').length;
+  // On working days, enrolled students default to Present unless marked Absent
+  const presentCount = isTodaySunday
+    ? explicitPresentCount
+    : (hasTodayRollCall ? Math.max(0, totalStudents - todayAbsenteesCount) : 0);
+  const attendanceRate = isTodaySunday
+    ? (todayAttendance.length > 0 ? Math.round((explicitPresentCount / todayAttendance.length) * 100) : 0)
+    : (hasTodayRollCall && totalStudents > 0 ? Math.round((presentCount / totalStudents) * 100) : 0);
 
   // Universal Financial Summary (Admin Only)
   const currentMonth = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });

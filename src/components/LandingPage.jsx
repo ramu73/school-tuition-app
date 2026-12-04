@@ -30,6 +30,7 @@ import {
   Check
 } from 'lucide-react';
 import HayagrivaLogo from './HayagrivaLogo';
+import { getLocalDateStr } from '../lib/storage';
 
 export default function LandingPage({ 
   onOpenLogin, 
@@ -46,8 +47,8 @@ export default function LandingPage({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dismissTopNotice, setDismissTopNotice] = useState(false);
 
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const todayDateObj = useMemo(() => new Date(), []);
+  const todayStr = useMemo(() => getLocalDateStr(todayDateObj), [todayDateObj]);
   const isSunday = todayDateObj.getDay() === 0;
 
   const todayHolidayRec = useMemo(() => {

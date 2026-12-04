@@ -11,7 +11,8 @@ import {
   Send,
   ExternalLink
 } from 'lucide-react';
-import { generateNextId } from '../lib/storage';
+import { generateNextId, getLocalDateStr } from '../lib/storage';
+import { deleteAttendanceForDateFromSupabase } from '../lib/supabase';
 
 export default function DeclareHolidayModal({
   isOpen,
@@ -27,11 +28,11 @@ export default function DeclareHolidayModal({
 }) {
   if (!isOpen) return null;
 
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const todayStr = useMemo(() => getLocalDateStr(), []);
   const tomorrowStr = useMemo(() => {
     const d = new Date();
     d.setDate(d.getDate() + 1);
-    return d.toISOString().split('T')[0];
+    return getLocalDateStr(d);
   }, []);
 
   const [targetDate, setTargetDate] = useState(initialDate || todayStr);
@@ -193,6 +194,10 @@ export default function DeclareHolidayModal({
           announcements: remainingAnnouncements
         });
       }
+
+      deleteAttendanceForDateFromSupabase(targetDate, true).catch(err => {
+        console.warn('Could not delete holiday rows from Supabase:', err);
+      });
 
       onClose();
     }

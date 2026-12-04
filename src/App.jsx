@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Navbar from './components/Navbar';
 import Dashboard from './components/Dashboard';
 import Students from './components/Students';
@@ -140,8 +140,11 @@ export default function App() {
   const [inquiriesModalOpen, setInquiriesModalOpen] = useState(false);
   const [prefilledStudentData, setPrefilledStudentData] = useState(null);
 
-  // Supabase connection state
+  // Supabase connection state & sync concurrency guards
   const [isSupabaseLive, setIsSupabaseLive] = useState(getSupabaseConfig().isConnected);
+  const pendingSyncCountRef = useRef(0);
+  const lastLocalSyncTimeRef = useRef(0);
+  const realtimeRefreshTimerRef = useRef(null);
 
   // Listen for dedicated /admin URL navigation (e.g. typing /admin or #admin)
   useEffect(() => {
@@ -374,76 +377,50 @@ export default function App() {
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
+    const handleRemoteTableChange = () => {
+      // Skip overwriting local UI while a local save is actively syncing or just finished (echo suppression)
+      if (pendingSyncCountRef.current > 0) return;
+      if (Date.now() - lastLocalSyncTimeRef.current < 1500) return;
+
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+      }
+      realtimeRefreshTimerRef.current = setTimeout(async () => {
+        if (pendingSyncCountRef.current > 0) return;
+        if (Date.now() - lastLocalSyncTimeRef.current < 1500) return;
+        const refreshed = await fetchTuitionDataFromSupabase();
+        if (refreshed && pendingSyncCountRef.current === 0) {
+          setData(refreshed);
+          saveStoredData(refreshed);
+        }
+      }, 300);
+    };
+
     const channel = supabase
       .channel('tuition-live-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'batches' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'fee_records' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_receipts' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'students' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'batches' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'attendance' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'fee_records' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'payment_receipts' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'announcements' }, handleRemoteTableChange)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'staff_accounts' }, async () => {
         const refreshedStaff = await fetchStaffAccountsFromSupabase();
         if (refreshedStaff) {
           handleStaffChange();
         }
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'exams' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'exam_marks' }, async () => {
-        const refreshed = await fetchTuitionDataFromSupabase();
-        if (refreshed) {
-          setData(refreshed);
-          saveStoredData(refreshed);
-        }
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'exams' }, handleRemoteTableChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'exam_marks' }, handleRemoteTableChange)
       .subscribe();
 
     return () => {
+      if (realtimeRefreshTimerRef.current) {
+        clearTimeout(realtimeRefreshTimerRef.current);
+      }
       supabase.removeChannel(channel);
     };
-  }, [isSupabaseLive]);
+  }, [isSupabaseLive, handleStaffChange]);
 
   const handleSaveData = async (updatedData) => {
     setData(updatedData);
@@ -451,13 +428,18 @@ export default function App() {
 
     const config = getSupabaseConfig();
     if (config.isConnected) {
+      pendingSyncCountRef.current += 1;
       setIsSyncing(true);
       try {
         await syncTuitionDataToSupabase(updatedData);
+        lastLocalSyncTimeRef.current = Date.now();
       } catch (err) {
         console.error('Failed to sync to Supabase:', err);
       } finally {
-        setIsSyncing(false);
+        pendingSyncCountRef.current = Math.max(0, pendingSyncCountRef.current - 1);
+        if (pendingSyncCountRef.current === 0) {
+          setIsSyncing(false);
+        }
       }
     }
   };
