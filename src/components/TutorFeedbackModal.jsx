@@ -32,7 +32,8 @@ export const IMPROVEMENT_OPTIONS = [
   { id: 'Speed', label: '⏱️ Speed', desc: 'Needs faster test completion pace' },
   { id: 'Revision', label: '🔄 Revision', desc: 'Needs frequent recall of past chapters' },
   { id: 'Homework', label: '📝 Homework', desc: 'Needs more consistent homework submission' },
-  { id: 'Participation', label: '🙋 Participation', desc: 'Needs encouragement to ask questions' }
+  { id: 'Participation', label: '🙋 Participation', desc: 'Needs encouragement to ask questions' },
+  { id: 'Irregular', label: '⏰ Irregular', desc: 'Irregular attendance; needs regular class attendance' }
 ];
 
 export const NEXT_STEP_OPTIONS = [
@@ -41,7 +42,8 @@ export const NEXT_STEP_OPTIONS = [
   { id: 'Revise weak topics', label: '🔄 Revise weak topics', desc: 'Focused chapter recap' },
   { id: 'Complete pending work', label: '📝 Complete pending work', desc: 'Catch up on notes & notebook' },
   { id: 'Read and explain the lesson', label: '📚 Read and explain the lesson', desc: 'Verbal recap to verify grasp' },
-  { id: 'Practice mistakes from previous test', label: '🎯 Practice mistakes from previous test', desc: 'Correct and re-solve errors' }
+  { id: 'Practice mistakes from previous test', label: '🎯 Practice mistakes from previous test', desc: 'Correct and re-solve errors' },
+  { id: 'Attend classes regularly', label: '⏰ Attend classes regularly', desc: 'Avoid absences and stay consistent in class' }
 ];
 
 export const RUBRICS = {
@@ -49,7 +51,7 @@ export const RUBRICS = {
   understanding: ['🌟 Clear', '👍 Good', '🔄 Needs Revision', '📖 Needs Practice'],
   homework: ['✅ Completed', '👍 Mostly Completed', '⚠️ Sometimes Pending', '❗ Frequently Pending'],
   participation: ['🌟 Very Active', '👍 Active', '🙂 Sometimes', '💬 Needs Encouragement'],
-  regularity: ['🌟 Very Regular', '👍 Regular', '⚠️ Occasionally Absent', '❗ Frequently Absent'],
+  regularity: ['🌟 Very Regular', '👍 Regular', '⚠️ Occasionally Absent', '❗ Frequently Absent', '🚨 Irregular'],
   progress: ['🚀 Excellent', '📈 Good', '➡️ Steady', '🎯 Needs Attention'],
   focusAreas: ['🧮 Concept Clarity', '📝 Homework', '🔢 Problem Solving', '📖 Revision', '🙋 Participation', '⏰ Regularity']
 };
@@ -286,7 +288,13 @@ ${tutorRemark ? `💬 *Tutor Remark:* "${tutorRemark}"\n` : ''}
                   <button
                     key={opt.id}
                     type="button"
-                    onClick={() => setImprovementArea(opt.id)}
+                    onClick={() => {
+                      setImprovementArea(opt.id);
+                      if (opt.id === 'Irregular') {
+                        setRegularity('Irregular');
+                        setFocusArea('Regularity');
+                      }
+                    }}
                     className={`tutor-chip ${active ? 'chip-active-amber' : ''}`}
                     title={opt.desc}
                   >
@@ -525,16 +533,20 @@ ${tutorRemark ? `💬 *Tutor Remark:* "${tutorRemark}"\n` : ''}
                 <div className="mb-2">
                   <span className="text-3xs text-muted block mb-1">⏰ Attendance Regularity:</span>
                   <div className="chips-flex">
-                    {RUBRICS.regularity.map(val => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => setRegularity(val.replace(/^[^\w]+/, '').trim())}
-                        className={`mini-chip ${regularity.toLowerCase().includes(val.toLowerCase().slice(2).trim()) ? 'active' : ''}`}
-                      >
-                        {val}
-                      </button>
-                    ))}
+                    {RUBRICS.regularity.map(val => {
+                      const cleanVal = val.replace(/^[^\w]+/, '').trim();
+                      const isActive = regularity.toLowerCase() === cleanVal.toLowerCase();
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setRegularity(cleanVal)}
+                          className={`mini-chip ${isActive ? 'active' : ''}`}
+                        >
+                          {val}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 

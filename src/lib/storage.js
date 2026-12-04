@@ -70,7 +70,8 @@ export function generateParentFeedbackMessage({
     'Speed': 'enhancing solving speed and effective time management during tests',
     'Revision': 'maintaining regular weekly revision of covered chapters',
     'Homework': 'bringing more consistency and completeness to daily homework',
-    'Participation': 'speaking up more confidently and actively resolving doubts'
+    'Participation': 'speaking up more confidently and actively resolving doubts',
+    'Irregular': 'maintaining regular tuition attendance and avoiding frequent absences'
   };
 
   const nextStepMap = {
@@ -79,7 +80,8 @@ export function generateParentFeedbackMessage({
     'Revise weak topics': 'revisiting weak spots and reviewing chapter summaries',
     'Complete pending work': 'clearing pending exercises systematically before the next session',
     'Read and explain the lesson': 'reading lessons aloud and explaining the main points in their own words',
-    'Practice mistakes from previous test': 're-solving test mistakes carefully to avoid repeating them'
+    'Practice mistakes from previous test': 're-solving test mistakes carefully to avoid repeating them',
+    'Attend classes regularly': 'attending all scheduled tuition sessions consistently without gaps'
   };
 
   const strText = strengthMap[strength] || 'shows sincere effort in class';
