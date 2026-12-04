@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS exams (
     total_marks INT NOT NULL DEFAULT 50,
     passing_marks INT NOT NULL DEFAULT 18,
     exam_date DATE NOT NULL,
+    status VARCHAR(20) DEFAULT 'ACTIVE',
     created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

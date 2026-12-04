@@ -76,7 +76,8 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
 
   const [selectedClass, setSelectedClass] = useState(initialClassCode);
   const [selectedYearMonth, setSelectedYearMonth] = useState(defaultYearMonth);
-  const [examTabFilter, setExamTabFilter] = useState('ACTIVE'); // 'ACTIVE' | 'COMPLETED' | 'ALL'
+  const [examTabFilter, setExamTabFilter] = useState('ALL'); // 'ACTIVE' | 'COMPLETED' | 'ALL'
+  const [statusNotice, setStatusNotice] = useState(null);
   const [newExamModalOpen, setNewExamModalOpen] = useState(false);
   const [editExamModalOpen, setEditExamModalOpen] = useState(false);
   const [deleteConfirmExam, setDeleteConfirmExam] = useState(null);
@@ -876,13 +877,13 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
   };
 
   // Toggle Exam Completion Lifecycle Status
-  const handleToggleExamStatus = (examToToggle) => {
+  const handleToggleExamStatus = (examToToggle, forceStatus = null) => {
     if (!examToToggle) return;
     const isCompleted = examToToggle.status === 'COMPLETED';
-    const newStatus = isCompleted ? 'ACTIVE' : 'COMPLETED';
+    const newStatus = forceStatus || (isCompleted ? 'ACTIVE' : 'COMPLETED');
 
     const updatedExams = exams.map(e => {
-      if (e.id === examToToggle.id) {
+      if (String(e.id) === String(examToToggle.id)) {
         return { ...e, status: newStatus };
       }
       return e;
@@ -892,6 +893,14 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
       ...data,
       exams: updatedExams
     });
+
+    setStatusNotice({
+      title: examToToggle.title,
+      status: newStatus
+    });
+    setTimeout(() => {
+      setStatusNotice(prev => (prev?.title === examToToggle.title ? null : prev));
+    }, 5000);
 
     logger.action(
       currentUser,
@@ -1673,6 +1682,20 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
           <div className="exam-tabs-pills">
             <button
               type="button"
+              className={`exam-tab-pill ${examTabFilter === 'ALL' && viewMode === 'DIRECTORY' ? 'active' : ''}`}
+              onClick={() => {
+                setExamTabFilter('ALL');
+                setViewMode('DIRECTORY');
+              }}
+              title="Show all conducted tests"
+            >
+              <Layers size={13} />
+              <span>All Tests</span>
+              <span className="tab-pill-count">{directoryClassFilter === 'ALL' ? allAccessibleExams.length : allClassExams.length}</span>
+            </button>
+
+            <button
+              type="button"
               className={`exam-tab-pill ${examTabFilter === 'ACTIVE' && viewMode === 'DIRECTORY' ? 'active' : ''}`}
               onClick={() => {
                 setExamTabFilter('ACTIVE');
@@ -1698,23 +1721,51 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
               <span>Completed & Graded (Archives)</span>
               <span className="tab-pill-count">{directoryClassFilter === 'ALL' ? completedAccessibleExams.length : completedClassExams.length}</span>
             </button>
-
-            <button
-              type="button"
-              className={`exam-tab-pill ${examTabFilter === 'ALL' && viewMode === 'DIRECTORY' ? 'active' : ''}`}
-              onClick={() => {
-                setExamTabFilter('ALL');
-                setViewMode('DIRECTORY');
-              }}
-              title="Show all conducted tests"
-            >
-              <Layers size={13} />
-              <span>All Tests</span>
-              <span className="tab-pill-count">{directoryClassFilter === 'ALL' ? allAccessibleExams.length : allClassExams.length}</span>
-            </button>
           </div>
         </div>
       </div>
+
+      {/* Status Transition Feedback Notice */}
+      {statusNotice && (
+        <div className="glass-card" style={{
+          padding: '10px 16px',
+          background: statusNotice.status === 'COMPLETED' ? 'rgba(16, 185, 129, 0.14)' : 'rgba(245, 158, 11, 0.14)',
+          border: `1px solid ${statusNotice.status === 'COMPLETED' ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.45)'}`,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '10px'
+        }}>
+          <div className="flex items-center gap-2 text-xs font-semibold text-white">
+            <CheckCircle2 size={15} className={statusNotice.status === 'COMPLETED' ? 'text-emerald' : 'text-amber'} />
+            <span>
+              "{statusNotice.title}" {statusNotice.status === 'COMPLETED' ? 'marked as Completed & saved to Archives.' : 'reopened as Active.'}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {statusNotice.status === 'COMPLETED' && examTabFilter !== 'COMPLETED' && (
+              <button
+                type="button"
+                className="btn btn-xs btn-success"
+                onClick={() => {
+                  setExamTabFilter('COMPLETED');
+                  setViewMode('DIRECTORY');
+                }}
+              >
+                View Completed Tests →
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-xs btn-secondary"
+              onClick={() => setStatusNotice(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {viewMode === 'DIRECTORY' ? (
         <div className="conducted-tests-directory flex flex-col gap-4">
@@ -3296,7 +3347,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                     type="button"
                     className="btn btn-success"
                     onClick={() => {
-                      handleToggleExamStatus(deleteConfirmExam);
+                      handleToggleExamStatus(deleteConfirmExam, 'COMPLETED');
                       setDeleteConfirmExam(null);
                     }}
                     style={{ width: '100%', justifyContent: 'center' }}

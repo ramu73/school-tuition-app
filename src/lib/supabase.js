@@ -267,15 +267,24 @@ export async function fetchTuitionDataFromSupabase() {
       };
     });
 
-    const exams = (examsRes.data || []).map(e => ({
-      id: e.id,
-      title: e.title,
-      classCode: e.class_code,
-      subject: e.subject,
-      totalMarks: e.total_marks,
-      passingMarks: e.passing_marks,
-      date: e.exam_date
-    }));
+    const exams = (examsRes.data || []).map(e => {
+      let rawSubject = e.subject || 'Multi-Subject';
+      let derivedStatus = e.status || 'ACTIVE';
+      if (rawSubject.startsWith('[COMPLETED]')) {
+        derivedStatus = 'COMPLETED';
+        rawSubject = rawSubject.replace(/^\[COMPLETED\]\s*/i, '').trim() || 'Multi-Subject';
+      }
+      return {
+        id: e.id,
+        title: e.title,
+        classCode: e.class_code,
+        subject: rawSubject,
+        totalMarks: e.total_marks,
+        passingMarks: e.passing_marks,
+        date: e.exam_date,
+        status: derivedStatus
+      };
+    });
 
     const marks = (marksRes.data || []).map(m => {
       const parentExam = exams.find(e => e.id === m.exam_id);
@@ -612,16 +621,25 @@ export async function syncTuitionDataToSupabase(data) {
     // 6. Exams & Marks
     if (Array.isArray(data.exams)) {
       if (data.exams.length > 0) {
-        const examRows = data.exams.map(e => ({
-          id: e.id,
-          title: e.title,
-          class_code: e.classCode,
-          subject: e.subject,
-          total_marks: e.totalMarks,
-          passing_marks: e.passingMarks,
-          exam_date: e.date || new Date().toISOString().split('T')[0]
-        }));
-        await supabase.from('exams').upsert(examRows, { onConflict: 'id' });
+        const examRows = data.exams.map(e => {
+          const baseSubject = (e.subject || 'Multi-Subject').replace(/^\[COMPLETED\]\s*/i, '').trim() || 'Multi-Subject';
+          const storedSubject = e.status === 'COMPLETED'
+            ? `[COMPLETED] ${baseSubject}`.slice(0, 100)
+            : baseSubject.slice(0, 100);
+          return {
+            id: e.id,
+            title: e.title,
+            class_code: e.classCode,
+            subject: storedSubject,
+            total_marks: e.totalMarks,
+            passing_marks: e.passingMarks,
+            exam_date: e.date || new Date().toISOString().split('T')[0]
+          };
+        });
+        const { error: examUpsertErr } = await supabase.from('exams').upsert(examRows, { onConflict: 'id' });
+        if (examUpsertErr) {
+          console.error('Failed to sync exams to Supabase:', examUpsertErr);
+        }
 
         const examIds = data.exams.map(e => e.id).filter(Boolean);
         if (examIds.length > 0) {
