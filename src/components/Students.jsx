@@ -18,9 +18,11 @@ import {
   Sparkles,
   PauseCircle,
   PlayCircle,
-  Clock
+  Clock,
+  Download
 } from 'lucide-react';
-import { generateNextId } from '../lib/storage';
+import { generateNextId, getLocalDateStr } from '../lib/storage';
+import { USER_ROLES } from '../lib/auth';
 import { logger, LOG_CATEGORIES } from '../lib/logger';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import TutorFeedbackModal from './TutorFeedbackModal';
@@ -45,6 +47,9 @@ export default function Students({
   const [deactivateModalStudent, setDeactivateModalStudent] = useState(null);
   const [deactivateReason, setDeactivateReason] = useState('Taking 2 months break / Temporary break');
   const [deleteConfirmStudent, setDeleteConfirmStudent] = useState(null);
+  const [exportSuccess, setExportSuccess] = useState(false);
+
+  const isAdmin = currentUser?.role === USER_ROLES.ADMIN;
 
   const [formErrors, setFormErrors] = useState({});
 
@@ -467,6 +472,53 @@ export default function Students({
     return true;
   });
 
+  // Export currently filtered student list as Excel-compatible UTF-8 CSV
+  const handleExportStudentsCSV = () => {
+    if (!isAdmin || filteredStudents.length === 0) return;
+
+    const escapeCsvField = (val) => {
+      const str = String(val ?? '').replace(/\r?\n/g, ' ').trim();
+      const safeStr = /^[=+\-@]/.test(str) ? `'${str}` : str;
+      if (safeStr.includes(',') || safeStr.includes('"')) {
+        return `"${safeStr.replace(/"/g, '""')}"`;
+      }
+      return safeStr;
+    };
+
+    const headers = ['Student Name', 'Parent Name', 'Class', 'Phone No', 'School'];
+    const rows = filteredStudents.map(student => {
+      const className = classes.find(c => c.code === student.classCode)?.name || student.classCode || '';
+      return [
+        escapeCsvField(student.name || ''),
+        escapeCsvField(student.parentName || ''),
+        escapeCsvField(className),
+        escapeCsvField(student.parentPhone || ''),
+        escapeCsvField(student.school || '')
+      ].join(',');
+    });
+
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const filterTag = selectedClassFilter && selectedClassFilter !== 'ALL' ? `_${selectedClassFilter}` : '';
+    link.href = url;
+    link.download = `Students_List${filterTag}_${getLocalDateStr()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    logger.action(currentUser, 'EXPORT_STUDENTS', `Exported ${filteredStudents.length} students list to CSV`, {
+      count: filteredStudents.length,
+      classFilter: selectedClassFilter,
+      statusFilter
+    });
+
+    setExportSuccess(true);
+    setTimeout(() => setExportSuccess(false), 2500);
+  };
+
   return (
     <div className="students-container">
       {/* Top Controls Header */}
@@ -475,33 +527,47 @@ export default function Students({
           <h1 className="page-title">Students Directory</h1>
           <p className="page-subtitle">Managing enrollments and admissions for Classes 1 to 10</p>
         </div>
-        <button 
-          className="btn btn-primary"
-          onClick={() => {
-            setEditingStudent(null);
-            const defaultClass = selectedClassFilter && selectedClassFilter.startsWith('CLASS_') ? selectedClassFilter : 'CLASS_1';
-            const matchedClass = classes.find(c => c.code === defaultClass);
-            setFormData({
-              name: '',
-              admissionNo: generateNextAdmissionNo(students),
-              gender: 'Male',
-              classCode: defaultClass,
-              batchId: '',
-              school: '',
-              parentName: '',
-              parentPhone: '',
-              monthlyFee: matchedClass?.defaultFee || 500,
-              status: 'ACTIVE',
-              inactiveReason: '',
-              admissionDate: new Date().toISOString().split('T')[0],
-              address: ''
-            });
-            setAdmitModalOpen(true);
-          }}
-        >
-          <UserPlus size={16} />
-          <span>Admit New Student</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {isAdmin && (
+            <button
+              type="button"
+              className={`btn ${exportSuccess ? 'btn-success' : 'btn-secondary'}`}
+              onClick={handleExportStudentsCSV}
+              disabled={filteredStudents.length === 0}
+              title={`Export ${filteredStudents.length} student(s) with Name, Parent Name, Class, Phone No, and School as CSV/Excel`}
+            >
+              {exportSuccess ? <CheckCircle size={16} /> : <Download size={16} />}
+              <span>{exportSuccess ? 'Exported CSV ✓' : `Export CSV (${filteredStudents.length})`}</span>
+            </button>
+          )}
+          <button 
+            className="btn btn-primary"
+            onClick={() => {
+              setEditingStudent(null);
+              const defaultClass = selectedClassFilter && selectedClassFilter.startsWith('CLASS_') ? selectedClassFilter : 'CLASS_1';
+              const matchedClass = classes.find(c => c.code === defaultClass);
+              setFormData({
+                name: '',
+                admissionNo: generateNextAdmissionNo(students),
+                gender: 'Male',
+                classCode: defaultClass,
+                batchId: '',
+                school: '',
+                parentName: '',
+                parentPhone: '',
+                monthlyFee: matchedClass?.defaultFee || 500,
+                status: 'ACTIVE',
+                inactiveReason: '',
+                admissionDate: new Date().toISOString().split('T')[0],
+                address: ''
+              });
+              setAdmitModalOpen(true);
+            }}
+          >
+            <UserPlus size={16} />
+            <span>Admit New Student</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Bar & Search */}
