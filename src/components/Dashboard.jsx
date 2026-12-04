@@ -23,19 +23,8 @@ import {
 } from 'lucide-react';
 import HayagrivaLogo from './HayagrivaLogo';
 import DeclareHolidayModal from './DeclareHolidayModal';
-import { calculateStudentFeeCycle, generateFeeReminderWhatsAppUrl, computeFinancialSummary } from '../lib/feeCycle';
 import { getLocalDateStr } from '../lib/storage';
 import { USER_ROLES } from '../lib/auth';
-
-function getDayOrdinal(day) {
-  const n = Number(day);
-  if (!n) return `${day}`;
-  const j = n % 10, k = n % 100;
-  if (j === 1 && k !== 11) return `${n}st`;
-  if (j === 2 && k !== 12) return `${n}nd`;
-  if (j === 3 && k !== 13) return `${n}rd`;
-  return `${n}th`;
-}
 
 export default function Dashboard({ 
   data, 
@@ -142,22 +131,6 @@ export default function Dashboard({
   const attendanceRate = todayMarkedCount > 0
     ? Math.round((explicitPresentCount / todayMarkedCount) * 100)
     : 0;
-
-  // Universal Financial Summary (Admin Only)
-  const currentMonth = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const financialSummary = isTeacher 
-    ? { monthlyBilled: 0, monthlyCollected: 0, monthlyPending: 0, collectionRate: 0, allTimeCollected: 0, studentFeeCycles: [], dueOrOverdue: [], defaultersCount: 0 }
-    : computeFinancialSummary(activeStudents, fees, receipts);
-
-  const {
-    monthlyBilled: totalMonthlyBilled,
-    monthlyCollected: totalCollected,
-    monthlyPending: totalPending,
-    collectionRate,
-    studentFeeCycles,
-    dueOrOverdue,
-    defaultersCount
-  } = financialSummary;
 
   // Class 1 to 10 distribution
   const classCounts = classes.map(cls => {
@@ -466,191 +439,50 @@ export default function Dashboard({
           </div>
         </div>
 
-        {/* KPI 3 & 4: Teacher vs Admin View */}
-        {isTeacher ? (
-          <>
-            {/* Teacher KPI 3: Active Batches */}
-            <div className="glass-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">Active Batches</span>
-                <div className="kpi-icon-pill icon-sky">
-                  <Clock size={20} />
-                </div>
-              </div>
-              <div className="kpi-value">{accessibleBatches.length}</div>
-              <div className="kpi-footer">
-                <span className="kpi-tag tag-sky">Assigned Batches</span>
-                <span className="kpi-note" onClick={() => setActiveTab('batches')} style={{ cursor: 'pointer', textDecoration: 'underline' }}>
-                  View timetable
-                </span>
-              </div>
+        {/* KPI 3: Active Batches */}
+        <div
+          className="glass-card kpi-card clickable-kpi-card"
+          onClick={() => setActiveTab('batches')}
+          style={{ cursor: 'pointer' }}
+          title="Click to view Batches & Timetable"
+        >
+          <div className="kpi-top">
+            <span className="kpi-label">Active Batches</span>
+            <div className="kpi-icon-pill icon-sky">
+              <Clock size={20} />
             </div>
-
-            {/* Teacher KPI 4: Weekly Tests / Exams */}
-            <div className="glass-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">Tests & Assessments</span>
-                <div className="kpi-icon-pill icon-rose">
-                  <Award size={20} />
-                </div>
-              </div>
-              <div className="kpi-value">{exams.length}</div>
-              <div className="kpi-footer">
-                <span className="kpi-tag tag-success">Active Tests</span>
-                <span className="kpi-note" onClick={() => setActiveTab('exams')} style={{ cursor: 'pointer', textDecoration: 'underline' }}>
-                  Scorecards
-                </span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Admin KPI 3: Fee Collected */}
-            <div className="glass-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">Fees Collected (This Month)</span>
-                <div className="kpi-icon-pill icon-sky">
-                  <IndianRupee size={20} />
-                </div>
-              </div>
-              <div className="kpi-value">₹{totalCollected.toLocaleString('en-IN')}</div>
-              <div className="kpi-footer">
-                <span className="kpi-tag tag-sky">{currentMonth}</span>
-                <span className="kpi-note">Via Cash, UPI & GPay</span>
-              </div>
-            </div>
-
-            {/* Admin KPI 4: Pending Dues */}
-            <div className="glass-card kpi-card">
-              <div className="kpi-top">
-                <span className="kpi-label">Pending Dues</span>
-                <div className="kpi-icon-pill icon-rose">
-                  <AlertCircle size={20} />
-                </div>
-              </div>
-              <div className="kpi-value" style={{ color: '#FB7185' }}>
-                ₹{totalPending.toLocaleString('en-IN')}
-              </div>
-              <div className="kpi-footer">
-                <span className="kpi-tag tag-danger">{defaultersCount} Students Due</span>
-                <span className="kpi-note" onClick={() => setActiveTab('fees')} style={{ cursor: 'pointer', textDecoration: 'underline' }}>
-                  View ledger
-                </span>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {/* Joining Date Fee Due Alerts Banner (Strictly Admin Only) */}
-      {!isTeacher && dueOrOverdue.length > 0 && (
-        <div className="glass-card fee-cycle-alert-banner">
-          <div className="alert-banner-header">
-            <div className="flex items-center gap-3">
-              <div className="banner-icon-badge">
-                <Bell size={18} className="text-amber pulse-anim" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="card-title text-base" style={{ margin: 0 }}>
-                    Fees Due Based on Joining Date
-                  </h2>
-                  <span className="badge badge-warning text-3xs font-mono font-bold">
-                    {dueOrOverdue.length} Action Needed
-                  </span>
-                </div>
-                <p className="text-3xs text-muted mt-0.5">
-                  Monthly fee cycles recur on the same day students joined. Click below to notify parents on WhatsApp directly.
-                </p>
-              </div>
-            </div>
-            <button 
-              className="btn btn-secondary btn-sm"
-              onClick={() => setActiveTab('fees')}
-            >
-              <span>View All Reminders</span>
-              <ArrowUpRight size={14} />
-            </button>
           </div>
-
-          <div className="cycle-alerts-grid">
-            {dueOrOverdue.slice(0, 4).map(item => {
-              const whatsappUrl = generateFeeReminderWhatsAppUrl(item, 'HAYAGRIVA TUTORIALS');
-              const rawClassName = classes.find(c => c.code === item.classCode)?.name || item.classCode;
-              const className = (rawClassName || '').replace(/\s*\(SSC\/CBSE\)/gi, '').trim();
-              const cycleOrdinal = getDayOrdinal(item.cycleDay);
-              const initials = (item.studentName || 'S')
-                .split(' ')
-                .map(n => n[0])
-                .filter(Boolean)
-                .slice(0, 2)
-                .join('')
-                .toUpperCase();
-
-              return (
-                <div key={item.studentId} className="cycle-alert-card">
-                  {/* Left: Avatar + Details */}
-                  <div className="cycle-card-left">
-                    <div className="cycle-avatar-badge" title={item.studentName}>
-                      {initials}
-                    </div>
-                    <div className="cycle-student-details">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="cycle-student-title">{item.studentName}</span>
-                        {item.cycleStatus === 'OVERDUE' ? (
-                          <span className="badge badge-danger text-3xs font-mono font-bold">
-                            {Math.abs(item.daysDiff)}d Overdue
-                          </span>
-                        ) : item.cycleStatus === 'DUE_TODAY' ? (
-                          <span className="badge badge-warning text-3xs font-mono font-bold">
-                            Due Today
-                          </span>
-                        ) : (
-                          <span className="badge badge-warning text-3xs font-mono">
-                            Due ({cycleOrdinal})
-                          </span>
-                        )}
-                      </div>
-                      <div className="cycle-meta-sub">
-                        <span>{className}</span>
-                        <span className="cycle-sep">•</span>
-                        <span>Cycle: <strong>{cycleOrdinal} of month</strong></span>
-                        {item.parentPhone && (
-                          <>
-                            <span className="cycle-sep">•</span>
-                            <span className="font-mono text-muted">📱 {item.parentPhone}</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Balance + Action */}
-                  <div className="cycle-card-right">
-                    <div className="cycle-balance-block">
-                      <span className="cycle-balance-lbl">Balance Due</span>
-                      <span className="cycle-balance-val text-rose font-bold font-mono">
-                        ₹{Number(item.balance || 0).toLocaleString('en-IN')}
-                      </span>
-                    </div>
-                    <a 
-                      href={whatsappUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-whatsapp-pill"
-                      title={`Send WhatsApp fee reminder to ${item.parentName || item.studentName} (${item.parentPhone})`}
-                    >
-                      <MessageSquare size={13} />
-                      <span>WhatsApp</span>
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="kpi-value">{accessibleBatches.length}</div>
+          <div className="kpi-footer">
+            <span className="kpi-tag tag-sky">{isTeacher ? 'Assigned Batches' : 'Tuition Time Slots'}</span>
+            <span className="kpi-note" style={{ textDecoration: 'underline' }}>
+              View timetable
+            </span>
           </div>
-
         </div>
-      )}
+
+        {/* KPI 4: Weekly Tests / Exams */}
+        <div
+          className="glass-card kpi-card clickable-kpi-card"
+          onClick={() => setActiveTab('exams')}
+          style={{ cursor: 'pointer' }}
+          title="Click to view Tests & Scorecards"
+        >
+          <div className="kpi-top">
+            <span className="kpi-label">Tests & Assessments</span>
+            <div className="kpi-icon-pill icon-rose">
+              <Award size={20} />
+            </div>
+          </div>
+          <div className="kpi-value">{exams.length}</div>
+          <div className="kpi-footer">
+            <span className="kpi-tag tag-success">Conducted Tests</span>
+            <span className="kpi-note" style={{ textDecoration: 'underline' }}>
+              Scorecards
+            </span>
+          </div>
+        </div>
+      </div>
 
       {/* Main Grid: Class 1 to 10 Distribution + Today's Schedule */}
       <div className="dashboard-split-grid">
@@ -659,7 +491,7 @@ export default function Dashboard({
           <div className="card-header-flex">
             <div>
               <h2 className="card-title">Enrolled Students (Class 1 to X)</h2>
-              <p className="card-subtitle">Click on any class to view roster • Click fee rate to change amount</p>
+              <p className="card-subtitle">Click on any class to view student roster</p>
             </div>
             <div className="flex items-center gap-2">
               {!isTeacher && (
@@ -707,23 +539,9 @@ export default function Dashboard({
                       <span className="class-count-inside">{cls.count}</span>
                     </div>
                   </div>
-                  {!isTeacher ? (
-                    <div 
-                      className="class-fee-rate clickable-fee-rate"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleOpenEditFees();
-                      }}
-                      title="Click to edit class monthly tuition fee"
-                    >
-                      <span>₹{cls.defaultFee}/mo</span>
-                      <Edit3 size={11} className="fee-edit-hint-icon" />
-                    </div>
-                  ) : (
-                    <div className="class-fee-rate text-xs text-muted">
-                      {cls.category}
-                    </div>
-                  )}
+                  <div className="class-fee-rate text-xs text-muted">
+                    {cls.category}
+                  </div>
                 </div>
               );
             })}
