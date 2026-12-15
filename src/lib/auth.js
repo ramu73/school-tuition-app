@@ -269,8 +269,8 @@ export function getStaffAccounts() {
 // Get unvalidated raw session (internal helper to prevent circular calls)
 function getRawAuthSession() {
   try {
-    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (typeof window === 'undefined' || typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(AUTH_SESSION_KEY);
     if (!raw) return null;
     return JSON.parse(raw);
   } catch {
@@ -680,8 +680,8 @@ export function refreshSessionActivity() {
 }
 
 // Extend active session duration (e.g. from idle warning modal)
-export function extendSession(additionalMinutes = 60) {
-  const session = getRawAuthSession();
+export function extendSession(additionalMinutes = 60, fallbackUser = null) {
+  const session = getRawAuthSession() || (fallbackUser ? createSessionData(fallbackUser, false) : null);
   if (!session) return null;
   const now = Date.now();
   const extensionMs = additionalMinutes * 60 * 1000;

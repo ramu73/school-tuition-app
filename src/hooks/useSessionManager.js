@@ -34,11 +34,11 @@ export function useSessionManager({ currentUser, onLogout }) {
 
   // Extend session handler (called when user clicks "Stay Logged In")
   const handleExtendSession = useCallback((minutes = 60) => {
-    const updated = extendSession(minutes);
+    const updated = extendSession(minutes, currentUser);
     setShowWarningModal(false);
     lastRefreshRef.current = Date.now();
     return updated;
-  }, []);
+  }, [currentUser]);
 
   // Immediate logout from modal or timeout
   const handleSessionTimeoutLogout = useCallback(() => {
