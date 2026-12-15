@@ -27,14 +27,16 @@ import {
   Download,
   ChevronLeft,
   ChevronRight,
-  Check
+  Check,
+  Lock,
+  Unlock
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
 import { calculateStudentGoalProgress, getLocalDateStr } from '../lib/storage';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import HayagrivaLogo from './HayagrivaLogo';
 
-export default function ParentPortal({ currentUser, data = {}, onLogout }) {
+export default function ParentPortal({ currentUser, data = {}, onLogout, isAdminPreview = false }) {
   const safeData = data || {};
   const students = Array.isArray(safeData.students) ? safeData.students : [];
   const classes = Array.isArray(safeData.classes) ? safeData.classes : [];
@@ -69,6 +71,8 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
   const [activeScorecard, setActiveScorecard] = useState(null);
   const [downloadingScorecard, setDownloadingScorecard] = useState(false);
   const [selectedExamMonth, setSelectedExamMonth] = useState('ALL');
+  const [adminBypassLock, setAdminBypassLock] = useState(false);
+  const effectiveAdminBypass = Boolean(isAdminPreview && adminBypassLock);
 
   const navigateToSection = (sectionId) => {
     setActivePortalSection(sectionId);
@@ -411,21 +415,96 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
 
   const studentMarks = studentExamsList; // Maintain backward compatibility
 
-  // Group student exams month-wise
+  // Student Fees & Cycle Status (Unified Financial Single Source of Truth)
+  const studentFinancialSummary = currentStudent 
+    ? computeFinancialSummary([currentStudent], fees, receipts)
+    : null;
+  const currentStudentCycle = studentFinancialSummary?.studentFeeCycles?.[0] || null;
+  const totalDue = currentStudentCycle?.balance ?? 0;
+  const studentFees = fees.filter(f => f.studentId === currentStudent?.id);
+  const studentReceipts = receipts.filter(r => r.studentId === currentStudent?.id);
+
+  const nowRefDate = new Date();
+  const currentYearMonth = `${nowRefDate.getFullYear()}-${String(nowRefDate.getMonth() + 1).padStart(2, '0')}`;
+  const currentMonthLabel = nowRefDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+  const parseYearMonthFromDateOrLabel = (dateStr = '', monthYearLabel = '') => {
+    const cleanDate = String(dateStr || '').replace(/\//g, '-').trim();
+    if (cleanDate.length >= 7 && /^\d{4}-\d{2}/.test(cleanDate)) {
+      const ym = cleanDate.slice(0, 7);
+      const [yr, mo] = ym.split('-').map(Number);
+      if (!isNaN(yr) && !isNaN(mo) && mo >= 1 && mo <= 12) {
+        const label = new Date(yr, mo - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        return { yearMonth: ym, monthLabel: label };
+      }
+    }
+    if (monthYearLabel) {
+      const parsed = new Date(`1 ${monthYearLabel}`);
+      if (!isNaN(parsed.getTime())) {
+        const ym = `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, '0')}`;
+        return { yearMonth: ym, monthLabel: monthYearLabel };
+      }
+    }
+    return { yearMonth: 'OTHER', monthLabel: monthYearLabel || 'Other Tests' };
+  };
+
+  // Determine if tuition fees for a given month ('YYYY-MM' / 'Month YYYY') are fully paid
+  const isFeePaidForMonth = (yearMonth, monthLabel = '') => {
+    if (!currentStudent) return true;
+    const sId = Number(currentStudent.id);
+    const monthlyFee = Number(currentStudent.monthlyFee || currentStudent.monthly_fee || 0);
+    const normalizedLabel = (monthLabel || '').trim().toLowerCase();
+
+    if (
+      yearMonth === currentYearMonth ||
+      (normalizedLabel && normalizedLabel === currentMonthLabel.toLowerCase()) ||
+      yearMonth === 'OTHER'
+    ) {
+      if (currentStudentCycle) {
+        return Number(currentStudentCycle.balance || 0) <= 0;
+      }
+    }
+
+    const feeRecord = (fees || []).find(f => {
+      if (Number(f.studentId || f.student_id) !== sId) return false;
+      const fMonth = (f.monthYear || f.month_year || '').trim().toLowerCase();
+      return normalizedLabel && fMonth === normalizedLabel;
+    });
+
+    const monthReceipts = (receipts || []).filter(r => {
+      if (Number(r.studentId || r.student_id) !== sId) return false;
+      const rMonth = (r.monthYear || r.month_year || '').trim().toLowerCase();
+      if (normalizedLabel && rMonth === normalizedLabel) return true;
+      const rDate = String(r.date || r.payment_date || '').replace(/\//g, '-').trim();
+      return yearMonth && yearMonth !== 'OTHER' && rDate.startsWith(yearMonth);
+    });
+    const receiptsPaid = monthReceipts.reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
+
+    if (feeRecord) {
+      const due = Number(feeRecord.amountDue || feeRecord.amount_due || monthlyFee || 0);
+      const paid = Math.max(Number(feeRecord.amountPaid || feeRecord.amount_paid || 0), receiptsPaid);
+      const balance = (feeRecord.balance !== undefined && receiptsPaid === 0)
+        ? Number(feeRecord.balance)
+        : Math.max(due - paid, 0);
+      return balance <= 0 && (paid > 0 || due <= 0 || String(feeRecord.status || '').toUpperCase() === 'PAID');
+    }
+
+    if (monthReceipts.length > 0) {
+      return receiptsPaid >= monthlyFee || (monthlyFee <= 0 && receiptsPaid > 0);
+    }
+
+    // No receipt or fee record for this historical month: lock if current month fees are pending
+    if (monthlyFee > 0 && totalDue > 0) {
+      return false;
+    }
+    return true;
+  };
+
+  // Group student exams month-wise with monthly fee clearance status
   const examsByMonth = useMemo(() => {
     const groups = {};
     studentExamsList.forEach(test => {
-      let ym = 'OTHER';
-      let label = 'Other Tests';
-      const cleanTestDate = String(test.date || '').replace(/\//g, '-').trim();
-      if (cleanTestDate && cleanTestDate.length >= 7) {
-        ym = cleanTestDate.slice(0, 7); // e.g. '2026-11'
-        const [yr, mo] = ym.split('-').map(Number);
-        if (!isNaN(yr) && !isNaN(mo)) {
-          const d = new Date(yr, mo - 1, 1);
-          label = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-        }
-      }
+      const { yearMonth: ym, monthLabel: label } = parseYearMonthFromDateOrLabel(test.date);
       if (!groups[ym]) {
         groups[ym] = {
           yearMonth: ym,
@@ -433,7 +512,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
           tests: []
         };
       }
-      groups[ym].tests.push(test);
+      groups[ym].tests.push({ ...test, yearMonth: ym, monthLabel: label });
     });
 
     // Sort month keys descending (newest month first)
@@ -449,15 +528,17 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
       const passed = graded.filter(t => t.isPassed).length;
       const totalScoreSum = graded.reduce((sum, t) => sum + (t.percentage || 0), 0);
       const avgScore = graded.length > 0 ? Math.round(totalScoreSum / graded.length) : null;
+      const isFeePaid = isFeePaidForMonth(k, g.monthLabel);
       return {
         ...g,
         totalCount: g.tests.length,
         gradedCount: graded.length,
         passedCount: passed,
-        avgScore
+        avgScore,
+        isFeePaid
       };
     });
-  }, [studentExamsList]);
+  }, [studentExamsList, currentStudent, fees, receipts, currentStudentCycle, totalDue]);
 
   const availableExamMonths = useMemo(() => {
     return examsByMonth.map(g => ({
@@ -474,7 +555,17 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
     return examsByMonth.filter(g => g.yearMonth === selectedExamMonth);
   }, [examsByMonth, selectedExamMonth]);
 
-  const evaluatedMarks = studentExamsList.filter(m => m.hasValidScore);
+  const unlockedExamTests = useMemo(() => {
+    return studentExamsList.filter(test => {
+      if (effectiveAdminBypass) return true;
+      const { yearMonth, monthLabel } = parseYearMonthFromDateOrLabel(test.date);
+      return isFeePaidForMonth(yearMonth, monthLabel);
+    });
+  }, [studentExamsList, effectiveAdminBypass, currentStudent, fees, receipts, currentStudentCycle, totalDue]);
+
+  const hasLockedExams = !effectiveAdminBypass && examsByMonth.some(g => !g.isFeePaid);
+
+  const evaluatedMarks = unlockedExamTests.filter(m => m.hasValidScore);
   const testsCount = evaluatedMarks.length;
   const passedTests = evaluatedMarks.filter(m => m.isPassed).length;
   const avgPercentage = testsCount > 0 
@@ -482,16 +573,36 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
     : null;
 
   const latestTest = studentExamsList.length > 0 ? studentExamsList[0] : null;
-  const latestPct = latestTest?.hasValidScore ? latestTest.percentage : null;
+  const latestTestMonthInfo = latestTest ? parseYearMonthFromDateOrLabel(latestTest.date) : null;
+  const isLatestTestLocked = Boolean(
+    latestTest &&
+    !effectiveAdminBypass &&
+    !isFeePaidForMonth(latestTestMonthInfo.yearMonth, latestTestMonthInfo.monthLabel)
+  );
+  const latestPct = (!isLatestTestLocked && latestTest?.hasValidScore) ? latestTest.percentage : null;
   const prevTest = studentExamsList.length >= 2 ? studentExamsList[1] : null;
-  const prevPct = prevTest?.hasValidScore ? prevTest.percentage : null;
+  const prevTestMonthInfo = prevTest ? parseYearMonthFromDateOrLabel(prevTest.date) : null;
+  const isPrevTestLocked = Boolean(
+    prevTest &&
+    !effectiveAdminBypass &&
+    !isFeePaidForMonth(prevTestMonthInfo.yearMonth, prevTestMonthInfo.monthLabel)
+  );
+  const prevPct = (!isPrevTestLocked && prevTest?.hasValidScore) ? prevTest.percentage : null;
   const scoreDiff = (latestPct !== null && prevPct !== null) ? (latestPct - prevPct) : null;
 
   // Tutor Feedback & Child Improvement Plan
   const studentFeedback = tutorFeedback.find(f => f.studentId === currentStudent?.id) || null;
+  const feedbackMonthInfo = parseYearMonthFromDateOrLabel(
+    studentFeedback?.date || '',
+    studentFeedback?.monthYear || currentMonthLabel
+  );
+  const feedbackMonthLabel = studentFeedback?.monthYear || feedbackMonthInfo.monthLabel || currentMonthLabel;
+  const isFeedbackLocked = !effectiveAdminBypass && !isFeePaidForMonth(feedbackMonthInfo.yearMonth, feedbackMonthLabel);
 
   // Goal comparison status
-  const evaluatedGoal = studentFeedback?.goal ? calculateStudentGoalProgress(studentFeedback.goal, marks.filter(m => String(m.studentId) === String(currentStudent?.id)), exams) : null;
+  const evaluatedGoal = (!isFeedbackLocked && studentFeedback?.goal)
+    ? calculateStudentGoalProgress(studentFeedback.goal, marks.filter(m => String(m.studentId) === String(currentStudent?.id)), exams)
+    : null;
 
   // Homework & Topic Records
   const studentHomework = homework.filter(h => h.batchId === currentStudent?.batchId || h.classCode === currentStudent?.classCode);
@@ -514,17 +625,8 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
   };
 
   const homeworkBadge = currentHomework 
-    ? getHomeworkBadge(studentFeedback?.homeworkStatus || currentHomework.weeklyStatus)
+    ? getHomeworkBadge(isFeedbackLocked ? currentHomework.weeklyStatus : (studentFeedback?.homeworkStatus || currentHomework.weeklyStatus))
     : { label: '⚪ No Active Homework', class: 'badge-secondary' };
-
-  // Student Fees & Cycle Status (Unified Financial Single Source of Truth)
-  const studentFinancialSummary = currentStudent 
-    ? computeFinancialSummary([currentStudent], fees, receipts)
-    : null;
-  const currentStudentCycle = studentFinancialSummary?.studentFeeCycles?.[0] || null;
-  const totalDue = currentStudentCycle?.balance ?? 0;
-  const studentFees = fees.filter(f => f.studentId === currentStudent?.id);
-  const studentReceipts = receipts.filter(r => r.studentId === currentStudent?.id);
 
   // Announcements
   const relevantAnnouncements = announcements.filter(a => {
@@ -538,6 +640,59 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
   const facultyWhatsAppUrl = `https://wa.me/919848266892?text=${encodeURIComponent(
     `Hello Hayagriva Tutorials, I am ${currentUser?.name || currentStudent?.parentName || 'Parent'}, parent of ${currentStudent?.name || 'Student'} (${studentClass?.name || 'Class'}). I would like an update regarding my child's studies.`
   )}`;
+
+  const feeClearanceWhatsAppUrl = `https://wa.me/919848266892?text=${encodeURIComponent(
+    `Hello Hayagriva Tutorials, I am ${currentUser?.name || currentStudent?.parentName || 'Parent'}, parent of ${currentStudent?.name || 'Student'} (${studentClass?.name || 'Class'}). Please assist me with clearing the pending monthly tuition fee (${totalDue > 0 ? `₹${totalDue}` : 'due'}).`
+  )}`;
+
+  const renderFeeLockNotice = ({ title, targetMonthLabel, description }) => (
+    <div className="fee-lock-notice-card">
+      <div className="fee-lock-icon-wrap">
+        <Lock size={24} className="text-amber" />
+      </div>
+      <div className="fee-lock-body">
+        <div className="fee-lock-title-row">
+          <h4 className="fee-lock-title">{title}</h4>
+          <span className="badge badge-warning text-3xs font-mono">
+            {totalDue > 0 ? `₹${totalDue.toLocaleString('en-IN')} Due` : `${targetMonthLabel} Fee Pending`}
+          </span>
+        </div>
+        <p className="fee-lock-desc">{description}</p>
+        <div className="fee-lock-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-xs"
+            onClick={() => setFeeModalOpen(true)}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <IndianRupee size={13} />
+            <span>View Fee Due &amp; Receipts</span>
+          </button>
+          <a
+            href={feeClearanceWhatsAppUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn-secondary btn-xs"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <Phone size={13} className="text-emerald" />
+            <span>Contact / Share Payment Proof</span>
+          </a>
+          {isAdminPreview && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-xs"
+              onClick={() => setAdminBypassLock(true)}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', borderColor: 'rgba(245, 158, 11, 0.45)', color: '#FDE68A' }}
+            >
+              <Unlock size={13} />
+              <span>Preview Unlocked (Admin)</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   if (!currentStudent) {
     return (
@@ -691,26 +846,39 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
           {/* KPI 2: Latest Test */}
           <div className="overview-kpi-item" onClick={() => navigateToSection('exams')}>
             <div className="kpi-icon-mini bg-primary-subtle text-primary">
-              <Award size={18} />
+              {isLatestTestLocked ? <Lock size={18} className="text-amber" /> : <Award size={18} />}
             </div>
             <div>
               <div className="overview-kpi-lbl">Latest Test</div>
-              <div className="overview-kpi-val text-primary">
-                {latestPct !== null ? `${latestPct}%` : 'N/A'}
-              </div>
-              <div className="overview-kpi-note">
-                {latestTest ? (
-                  scoreDiff !== null ? (
-                    <span className={scoreDiff >= 0 ? 'text-emerald' : 'text-rose'}>
-                      {scoreDiff >= 0 ? `+${scoreDiff}% vs previous` : `${scoreDiff}% vs previous`}
-                    </span>
-                  ) : (
-                    <span>{latestTest?.subject || 'Unit Test'}</span>
-                  )
-                ) : (
-                  <span>No tests recorded yet</span>
-                )}
-              </div>
+              {isLatestTestLocked ? (
+                <>
+                  <div className="overview-kpi-val text-amber text-xs mt-1 font-bold">
+                    🔒 Fee Pending
+                  </div>
+                  <div className="overview-kpi-note text-3xs mt-1">
+                    Clear {latestTestMonthInfo?.monthLabel || 'monthly'} fee to view
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="overview-kpi-val text-primary">
+                    {latestPct !== null ? `${latestPct}%` : 'N/A'}
+                  </div>
+                  <div className="overview-kpi-note">
+                    {latestTest ? (
+                      scoreDiff !== null ? (
+                        <span className={scoreDiff >= 0 ? 'text-emerald' : 'text-rose'}>
+                          {scoreDiff >= 0 ? `+${scoreDiff}% vs previous` : `${scoreDiff}% vs previous`}
+                        </span>
+                      ) : (
+                        <span>{latestTest?.subject || 'Unit Test'}</span>
+                      )
+                    ) : (
+                      <span>No tests recorded yet</span>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -733,11 +901,20 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
           {/* KPI 4: Tutor Feedback */}
           <div className="overview-kpi-item" onClick={() => navigateToSection('feedback')}>
             <div className="kpi-icon-mini bg-sky-subtle text-sky">
-              <Sparkles size={18} />
+              {isFeedbackLocked ? <Lock size={18} className="text-amber" /> : <Sparkles size={18} />}
             </div>
             <div>
               <div className="overview-kpi-lbl">Tutor Feedback</div>
-              {studentFeedback ? (
+              {isFeedbackLocked ? (
+                <>
+                  <div className="overview-kpi-val text-amber text-xs mt-1 font-bold">
+                    🔒 Fee Pending
+                  </div>
+                  <div className="overview-kpi-note text-3xs mt-1">
+                    Clear {feedbackMonthLabel} fee to view
+                  </div>
+                </>
+              ) : studentFeedback ? (
                 <>
                   <div className="overview-kpi-val text-white text-xs mt-1 font-bold">
                     🌟 {studentFeedback.monthlyProgress || 'Good Progress'}
@@ -762,7 +939,14 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
             </div>
             <div>
               <div className="overview-kpi-lbl">Monthly Progress</div>
-              {studentFeedback ? (
+              {isFeedbackLocked || isLatestTestLocked ? (
+                <>
+                  <div className="overview-kpi-val text-amber text-xs mt-1 font-bold">
+                    🔒 Restricted
+                  </div>
+                  <div className="overview-kpi-note text-3xs mt-1">Clear pending fees to unlock</div>
+                </>
+              ) : studentFeedback ? (
                 <>
                   <div className="overview-kpi-val text-emerald text-xs mt-1 font-bold">
                     🚀 {studentFeedback.monthlyProgress || 'Improving'}
@@ -814,12 +998,20 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
               </div>
               <h3 className="section-title">Tutor Feedback &amp; Child Improvement System</h3>
             </div>
-            {studentFeedback?.monthYear && (
+            {isFeedbackLocked ? (
+              <span className="badge badge-warning font-mono text-xs">🔒 Fee Clearance Required</span>
+            ) : studentFeedback?.monthYear ? (
               <span className="badge badge-primary font-mono text-xs">{studentFeedback.monthYear} Evaluation</span>
-            )}
+            ) : null}
           </div>
 
-          {!studentFeedback ? (
+          {isFeedbackLocked ? (
+            renderFeeLockNotice({
+              title: 'Tutor Feedback & Improvement Plan Locked',
+              targetMonthLabel: feedbackMonthLabel,
+              description: `Monthly tutor feedback, personalized parent advice, and the academic goal tracker for ${feedbackMonthLabel} are temporarily restricted because tuition fees for this month have not been paid yet. Please clear your pending dues to view full feedback.`
+            })
+          ) : !studentFeedback ? (
             <div className="empty-state-box" style={{ padding: '36px 20px', textAlign: 'center' }}>
               <Sparkles size={36} className="text-amber" style={{ opacity: 0.6, margin: '0 auto 12px' }} />
               <h4 style={{ color: 'white', fontSize: '1rem', fontWeight: 700, marginBottom: '6px' }}>No Tutor Feedback Filed Yet</h4>
@@ -1048,13 +1240,15 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
                 </button>
               </div>
             ) : (
-              displayedMonthGroups.map(group => (
+              displayedMonthGroups.map(group => {
+                const isGroupLocked = !effectiveAdminBypass && !group.isFeePaid;
+                return (
                 <div key={group.yearMonth} className="exam-month-group-card mb-3">
                   {/* Month Header Banner */}
                   <div className="exam-month-group-header">
                     <div className="flex items-center gap-2">
                       <div className="month-header-icon">
-                        <Calendar size={15} />
+                        {isGroupLocked ? <Lock size={15} className="text-amber" /> : <Calendar size={15} />}
                       </div>
                       <div>
                         <h4 className="month-header-title">{group.monthLabel}</h4>
@@ -1066,22 +1260,39 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
 
                     {/* Month Performance Badges */}
                     <div className="flex items-center gap-2 flex-wrap">
-                      {group.avgScore !== null && (
-                        <div className="exam-month-stat-chip">
-                          <span className="text-muted">Avg:</span>
-                          <span className="font-bold text-white">{group.avgScore}%</span>
-                        </div>
-                      )}
-                      {group.gradedCount > 0 && (
-                        <div className="exam-month-stat-chip">
-                          <span className="text-muted">Passed:</span>
-                          <span className="font-bold text-emerald">{group.passedCount}/{group.gradedCount}</span>
-                        </div>
+                      {isGroupLocked ? (
+                        <span className="badge badge-warning text-3xs font-mono">
+                          🔒 Fee Pending — Results Locked
+                        </span>
+                      ) : (
+                        <>
+                          {group.avgScore !== null && (
+                            <div className="exam-month-stat-chip">
+                              <span className="text-muted">Avg:</span>
+                              <span className="font-bold text-white">{group.avgScore}%</span>
+                            </div>
+                          )}
+                          {group.gradedCount > 0 && (
+                            <div className="exam-month-stat-chip">
+                              <span className="text-muted">Passed:</span>
+                              <span className="font-bold text-emerald">{group.passedCount}/{group.gradedCount}</span>
+                            </div>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
 
-                  {/* Test Items for this Month */}
+                  {/* Test Items for this Month (or Fee Lock Notice) */}
+                  {isGroupLocked ? (
+                    <div style={{ padding: '12px' }}>
+                      {renderFeeLockNotice({
+                        title: `Exam Results Locked for ${group.monthLabel}`,
+                        targetMonthLabel: group.monthLabel,
+                        description: `Test marks, percentages, faculty remarks, and downloadable scorecards for ${group.monthLabel} (${group.totalCount} ${group.totalCount === 1 ? 'test' : 'tests'}) will be unlocked automatically once tuition fees for ${group.monthLabel} are paid.`
+                      })}
+                    </div>
+                  ) : (
                   <div className="tests-list">
                     {group.tests.map((test, idx) => {
                       const isAbsent = test.isAbsent;
@@ -1153,8 +1364,10 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
                       );
                     })}
                   </div>
+                  )}
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -1572,16 +1785,21 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
             <div className="progress-summary-row">
               <div className="summary-col-label">📊 Exam Performance</div>
               <div className="summary-col-status">
-                {avgPercentage !== null ? (
+                {hasLockedExams && avgPercentage === null ? (
+                  <span className="text-amber text-xs font-semibold">🔒 Locked until monthly fee clearance</span>
+                ) : avgPercentage !== null ? (
                   <>
                     <span className="font-bold text-primary">{avgPercentage}%</span> Average ({passedTests}/{testsCount} Passed)
+                    {hasLockedExams && <span className="text-3xs text-amber ml-1">(unpaid months hidden)</span>}
                   </>
                 ) : (
                   <span className="text-muted text-xs">No tests recorded yet</span>
                 )}
               </div>
               <div className="summary-col-verdict text-muted text-xs">
-                {avgPercentage !== null ? 'Consistent test marks' : 'Pending exams'}
+                {hasLockedExams && avgPercentage === null
+                  ? 'Clear pending dues to view'
+                  : (avgPercentage !== null ? 'Consistent test marks' : 'Pending exams')}
               </div>
             </div>
 
@@ -1598,24 +1816,32 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
             <div className="progress-summary-row">
               <div className="summary-col-label">👩‍🏫 Tutor Feedback</div>
               <div className="summary-col-status font-semibold text-white">
-                {studentFeedback ? (
+                {isFeedbackLocked ? (
+                  <span className="text-amber text-xs font-semibold">🔒 Locked until {feedbackMonthLabel} fee clearance</span>
+                ) : studentFeedback ? (
                   `🌟 ${studentFeedback.strength} & Focus on ${studentFeedback.improvementArea}`
                 ) : (
                   <span className="text-muted text-xs font-normal">Awaiting monthly evaluation</span>
                 )}
               </div>
               <div className="summary-col-verdict text-muted text-xs">
-                {studentFeedback ? 'Actionable plan active' : 'Evaluation pending'}
+                {isFeedbackLocked ? 'Clear pending dues to unlock' : (studentFeedback ? 'Actionable plan active' : 'Evaluation pending')}
               </div>
             </div>
 
             <div className="progress-summary-row overall-verdict-row">
               <div className="summary-col-label font-bold text-white">🚀 Overall Verdict</div>
               <div className="summary-col-status">
-                <span className="badge badge-success text-xs font-bold">Good Academic Progress</span>
+                {isFeedbackLocked || isLatestTestLocked ? (
+                  <span className="badge badge-warning text-xs font-bold">🔒 Fee Clearance Pending</span>
+                ) : (
+                  <span className="badge badge-success text-xs font-bold">Good Academic Progress</span>
+                )}
               </div>
               <div className="summary-col-verdict text-xs text-indigo-200">
-                Continue the 15-minute daily revision for top exam results.
+                {isFeedbackLocked || isLatestTestLocked
+                  ? 'Clear monthly tuition dues to unlock full academic evaluation and test scorecards.'
+                  : 'Continue the 15-minute daily revision for top exam results.'}
               </div>
             </div>
           </div>
@@ -3139,8 +3365,61 @@ export default function ParentPortal({ currentUser, data = {}, onLogout }) {
           color: #334155;
         }
 
+        /* Fee Clearance Lock Notice */
+        .fee-lock-notice-card {
+          display: flex;
+          align-items: flex-start;
+          gap: 16px;
+          padding: 20px;
+          border-radius: 12px;
+          background: linear-gradient(135deg, rgba(245, 158, 11, 0.1) 0%, rgba(244, 63, 94, 0.08) 100%);
+          border: 1px solid rgba(245, 158, 11, 0.35);
+        }
+        .fee-lock-icon-wrap {
+          width: 46px;
+          height: 46px;
+          border-radius: 12px;
+          background: rgba(245, 158, 11, 0.16);
+          border: 1px solid rgba(245, 158, 11, 0.35);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+        }
+        .fee-lock-body {
+          flex: 1;
+          min-width: 0;
+        }
+        .fee-lock-title-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+          margin-bottom: 6px;
+        }
+        .fee-lock-title {
+          margin: 0;
+          font-size: 0.96rem;
+          font-weight: 700;
+          color: #FDE68A;
+        }
+        .fee-lock-desc {
+          margin: 0 0 12px 0;
+          font-size: 0.8125rem;
+          line-height: 1.55;
+          color: #E2E8F0;
+        }
+        .fee-lock-actions {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+
         /* Mobile Responsive */
         @media (max-width: 768px) {
+          .fee-lock-notice-card { flex-direction: column; padding: 14px; gap: 10px; }
           .portal-header-card { padding: 16px 14px; }
           .parent-title { font-size: 1.2rem; }
           .student-hero-card { flex-direction: column; align-items: flex-start; }

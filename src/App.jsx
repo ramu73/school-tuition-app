@@ -649,6 +649,7 @@ export default function App() {
                   currentUser={previewParentUser}
                   data={data}
                   onLogout={() => setPreviewParentStudentId(null)}
+                  isAdminPreview={true}
                 />
               </div>
             );
