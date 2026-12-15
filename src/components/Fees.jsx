@@ -56,6 +56,7 @@ export default function Fees({
 
   // Undo Payment Confirmation Modal State
   const [undoModalData, setUndoModalData] = useState(null);
+  const [isUndoingPayment, setIsUndoingPayment] = useState(false);
 
   // Collect Fee Modal State
   const [selectedStudentId, setSelectedStudentId] = useState('');
@@ -214,59 +215,83 @@ export default function Fees({
   // Handle request to undo a payment for a student
   const handleRequestUndoForStudent = (studentId, monthYear) => {
     const sId = Number(studentId);
-    const student = students.find(s => s.id === sId);
+    const student = students.find(s => Number(s.id) === sId);
     const targetMonth = (monthYear || '').trim().toLowerCase();
 
-    // 1. Search in receipts
+    // Sort receipts newest-first so we always pick the latest matching payment
+    const sortedReceipts = [...(receipts || [])].sort((a, b) => {
+      const dateDiff = new Date(b.date || 0) - new Date(a.date || 0);
+      if (!isNaN(dateDiff) && dateDiff !== 0) return dateDiff;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+
+    const receiptMatchesMonth = (r) => {
+      if (!targetMonth) return false;
+      const rMonth = (r.monthYear || '').trim().toLowerCase();
+      if (rMonth === targetMonth) return true;
+      if (r.date) {
+        const d = new Date(r.date);
+        if (!isNaN(d.getTime())) {
+          return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }).toLowerCase() === targetMonth;
+        }
+      }
+      return false;
+    };
+
+    // 1. Search in receipts (matching student & target month first, then latest positive receipt)
     let studentReceipt = null;
     if (targetMonth) {
-      studentReceipt = (receipts || []).find(r => 
-        Number(r.studentId) === sId && (r.monthYear || '').trim().toLowerCase() === targetMonth
+      studentReceipt = sortedReceipts.find(r =>
+        Number(r.studentId) === sId && Number(r.amount) > 0 && receiptMatchesMonth(r)
+      ) || sortedReceipts.find(r =>
+        Number(r.studentId) === sId && receiptMatchesMonth(r)
       );
     }
     if (!studentReceipt) {
-      // Find latest receipt for this student that has a positive amount
-      studentReceipt = (receipts || []).find(r => Number(r.studentId) === sId && Number(r.amount) > 0);
+      studentReceipt = sortedReceipts.find(r => Number(r.studentId) === sId && Number(r.amount) > 0);
     }
     if (!studentReceipt) {
-      studentReceipt = (receipts || []).find(r => Number(r.studentId) === sId);
+      studentReceipt = sortedReceipts.find(r => Number(r.studentId) === sId);
     }
 
     if (studentReceipt) {
-      setUndoModalData(studentReceipt);
+      setUndoModalData({
+        ...studentReceipt,
+        monthYear: studentReceipt.monthYear || monthYear || currentMonth
+      });
       return;
     }
 
-    // 2. Search in fee records
+    // 2. Search in fee records (strictly scoped to studentId)
     let feeRecord = null;
     if (targetMonth) {
-      feeRecord = (fees || []).find(f => 
-        f.studentId === sId && 
-        (f.monthYear || '').trim().toLowerCase() === targetMonth && 
+      feeRecord = (fees || []).find(f =>
+        Number(f.studentId) === sId &&
+        (f.monthYear || '').trim().toLowerCase() === targetMonth &&
         Number(f.amountPaid) > 0
       );
     }
     if (!feeRecord) {
-      // Find any fee record for this student with paid amount > 0
-      feeRecord = (fees || []).find(f => 
-        f.studentId === sId && Number(f.amountPaid) > 0
+      feeRecord = (fees || []).find(f =>
+        Number(f.studentId) === sId && Number(f.amountPaid) > 0
       );
     }
     if (!feeRecord && targetMonth) {
-      feeRecord = (fees || []).find(f => 
-        f.studentId === sId && (f.monthYear || '').trim().toLowerCase() === targetMonth
+      feeRecord = (fees || []).find(f =>
+        Number(f.studentId) === sId && (f.monthYear || '').trim().toLowerCase() === targetMonth
       );
     }
     if (!feeRecord) {
-      feeRecord = (fees || []).find(f => f.studentId === sId);
+      feeRecord = (fees || []).find(f => Number(f.studentId) === sId);
     }
 
     // 3. Cycle fallback
-    const cycle = studentFeeCycles.find(c => c.studentId === sId);
+    const cycle = (allStudentFeeCycles || studentFeeCycles).find(c => Number(c.studentId) === sId);
 
     if (feeRecord && Number(feeRecord.amountPaid) > 0) {
       setUndoModalData({
         id: feeRecord.id,
+        feeRecordId: feeRecord.id,
         receiptNo: feeRecord.receiptNo || `REC-PREV-${sId}`,
         studentId: sId,
         studentName: student?.name || 'Student',
@@ -280,21 +305,22 @@ export default function Fees({
     } else if (cycle && Number(cycle.amountPaid) > 0) {
       setUndoModalData({
         id: `CYCLE-${sId}`,
+        feeRecordId: feeRecord?.id || null,
         receiptNo: `REC-CYCLE-${sId}`,
         studentId: sId,
         studentName: student?.name || cycle.studentName || 'Student',
         classCode: student?.classCode || cycle.classCode || 'CLASS_10',
         amount: Number(cycle.amountPaid),
-        monthYear: cycle.monthYearLabel || monthYear || currentMonth,
+        monthYear: monthYear || currentMonth,
         date: cycle.lastPaymentDate || new Date().toISOString().split('T')[0],
         mode: 'OFFLINE',
         isSynthesized: true
       });
     } else if (student) {
-      // Direct student fallback to guarantee modal always opens
       const defaultMonthlyFee = Number(student.monthlyFee || 2000);
       setUndoModalData({
         id: feeRecord?.id || `REC-${sId}`,
+        feeRecordId: feeRecord?.id || null,
         receiptNo: feeRecord?.receiptNo || `REC-PREV-${sId}`,
         studentId: sId,
         studentName: student.name,
@@ -310,35 +336,62 @@ export default function Fees({
 
   // Confirm and execute the undo payment operation
   const handleConfirmUndoPayment = async (receiptToUndo) => {
-    if (!receiptToUndo) return;
+    if (!receiptToUndo || isUndoingPayment) return;
+    setIsUndoingPayment(true);
 
     const sId = Number(receiptToUndo.studentId);
-    const amountNum = Number(receiptToUndo.amount);
+    const amountNum = Number(receiptToUndo.amount) || 0;
     const mYear = receiptToUndo.monthYear || currentMonth;
+    const targetMonthLower = mYear.trim().toLowerCase();
 
-    // 1. Remove receipt from receipts array
-    const updatedReceipts = (receipts || []).filter(r => 
-      (receiptToUndo.receiptNo ? r.receiptNo !== receiptToUndo.receiptNo : true) && 
-      (receiptToUndo.id ? r.id !== receiptToUndo.id : true)
-    );
+    // 1. Remove ONLY the targeted receipt(s) belonging to this student
+    const removedReceiptNos = [];
+    const updatedReceipts = (receipts || []).filter(r => {
+      if (Number(r.studentId) !== sId) return true;
+      if (receiptToUndo.isSynthesized) {
+        const rMonth = (r.monthYear || '').trim().toLowerCase();
+        if (targetMonthLower && rMonth === targetMonthLower) {
+          if (r.receiptNo) removedReceiptNos.push(r.receiptNo);
+          return false;
+        }
+        return true;
+      }
+      const matchByNo = Boolean(receiptToUndo.receiptNo && r.receiptNo === receiptToUndo.receiptNo);
+      const matchById = Boolean(receiptToUndo.id && r.id === receiptToUndo.id);
+      if (matchByNo || matchById) {
+        if (r.receiptNo) removedReceiptNos.push(r.receiptNo);
+        return false;
+      }
+      return true;
+    });
 
-    // 2. Update fee record
-    let updatedFees = [...fees];
-    let feeIndex = updatedFees.findIndex(f => 
-      (receiptToUndo.id && f.id === receiptToUndo.id) || 
-      (receiptToUndo.receiptNo && f.receiptNo === receiptToUndo.receiptNo)
-    );
+    // 2. Update ONLY this student's matching fee record (never match across students by id)
+    let updatedFees = [...(fees || [])];
+    let feeIndex = -1;
 
-    if (feeIndex === -1 && mYear) {
-      const targetMonth = mYear.trim().toLowerCase();
-      feeIndex = updatedFees.findIndex(f => 
-        Number(f.studentId) === sId && 
-        (f.monthYear || '').trim().toLowerCase() === targetMonth
+    if (receiptToUndo.feeRecordId) {
+      feeIndex = updatedFees.findIndex(f =>
+        Number(f.studentId) === sId && Number(f.id) === Number(receiptToUndo.feeRecordId)
       );
     }
-
+    if (feeIndex === -1 && receiptToUndo.isSynthesized && receiptToUndo.id) {
+      feeIndex = updatedFees.findIndex(f =>
+        Number(f.studentId) === sId && Number(f.id) === Number(receiptToUndo.id)
+      );
+    }
+    if (feeIndex === -1 && receiptToUndo.receiptNo) {
+      feeIndex = updatedFees.findIndex(f =>
+        Number(f.studentId) === sId && f.receiptNo === receiptToUndo.receiptNo
+      );
+    }
+    if (feeIndex === -1 && targetMonthLower) {
+      feeIndex = updatedFees.findIndex(f =>
+        Number(f.studentId) === sId &&
+        (f.monthYear || '').trim().toLowerCase() === targetMonthLower
+      );
+    }
     if (feeIndex === -1) {
-      feeIndex = updatedFees.findIndex(f => 
+      feeIndex = updatedFees.findIndex(f =>
         Number(f.studentId) === sId && Number(f.amountPaid) > 0
       );
     }
@@ -346,13 +399,16 @@ export default function Fees({
     let targetFee = null;
     if (feeIndex >= 0) {
       const currentFee = updatedFees[feeIndex];
-      const newPaid = Math.max(0, Number(currentFee.amountPaid) - amountNum);
-      const newBalance = Math.max(0, Number(currentFee.amountDue) - newPaid);
+      const feeMonthLower = (currentFee.monthYear || mYear).trim().toLowerCase();
+      const newPaid = Math.max(0, Number(currentFee.amountPaid || 0) - amountNum);
+      const newBalance = Math.max(0, Number(currentFee.amountDue || 0) - newPaid);
       const newStatus = newPaid === 0 ? 'PENDING' : (newBalance === 0 ? 'PAID' : 'PARTIAL');
 
-      // Check remaining receipts for this student
-      const remainingStudentReceipts = updatedReceipts.filter(r => Number(r.studentId) === sId);
-      const latestReceipt = remainingStudentReceipts[0];
+      // Check remaining receipts for this student in this month (newest first)
+      const remainingMonthReceipts = updatedReceipts
+        .filter(r => Number(r.studentId) === sId && (r.monthYear || '').trim().toLowerCase() === feeMonthLower)
+        .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+      const latestReceipt = newPaid > 0 ? remainingMonthReceipts[0] : null;
 
       updatedFees[feeIndex] = {
         ...currentFee,
@@ -364,7 +420,7 @@ export default function Fees({
       };
       targetFee = updatedFees[feeIndex];
     } else {
-      const student = students.find(s => s.id === sId);
+      const student = students.find(s => Number(s.id) === sId);
       const monthlyFee = Number(student?.monthlyFee || 2000);
       targetFee = {
         id: generateNextId(updatedFees),
@@ -380,46 +436,56 @@ export default function Fees({
       updatedFees.push(targetFee);
     }
 
-    // 3. Immediately save updated data
-    onSaveData({
-      ...data,
-      fees: updatedFees,
-      receipts: updatedReceipts
-    });
-
-    // 4. Directly update Supabase PostgreSQL fee_records table
     try {
+      // 3. Delete removed receipt(s) directly from Supabase first to avoid sync resurrection
+      const nosToDelete = new Set(removedReceiptNos);
+      if (receiptToUndo.receiptNo && !receiptToUndo.isSynthesized) {
+        nosToDelete.add(receiptToUndo.receiptNo);
+      }
+      for (const rNo of nosToDelete) {
+        await deletePaymentReceiptFromSupabase(rNo).catch(() => {});
+      }
+
+      // 4. Save updated fees & receipts locally and sync to Supabase
+      await onSaveData({
+        ...data,
+        fees: updatedFees,
+        receipts: updatedReceipts
+      });
+
+      // 5. Ensure PostgreSQL fee_records row reflects reverted payment state
       await updateFeeRecordPaymentInSupabase(
-        sId, 
-        targetFee?.monthYear || mYear, 
-        targetFee ? targetFee.amountPaid : 0, 
+        sId,
+        targetFee?.monthYear || mYear,
+        targetFee ? targetFee.amountPaid : 0,
         targetFee ? targetFee.status : 'PENDING'
       );
-    } catch (err) {
-      console.warn('Direct Supabase fee update error:', err);
-    }
 
-    // 5. Also delete from Supabase in background if receiptNo exists
-    if (receiptToUndo.receiptNo && !receiptToUndo.isSynthesized) {
-      deletePaymentReceiptFromSupabase(receiptToUndo.receiptNo).catch(() => {});
-    }
+      // 6. Audit logger
+      logger.action(
+        currentUser,
+        'UNDO_FEE_PAYMENT',
+        `Undid mistaken payment of ₹${amountNum} (Receipt: ${receiptToUndo.receiptNo}) for student "${receiptToUndo.studentName}"`,
+        {
+          studentId: sId,
+          receiptNo: receiptToUndo.receiptNo,
+          amount: amountNum
+        }
+      );
 
-    // 6. Audit logger
-    logger.action(
-      currentUser,
-      'UNDO_FEE_PAYMENT',
-      `Undid mistaken payment of ₹${amountNum} (Receipt: ${receiptToUndo.receiptNo}) for student "${receiptToUndo.studentName}"`,
-      {
-        studentId: sId,
-        receiptNo: receiptToUndo.receiptNo,
-        amount: amountNum
+      // 7. Close modals
+      setUndoModalData(null);
+      if (
+        activeReceipt &&
+        Number(activeReceipt.studentId) === sId &&
+        (activeReceipt.receiptNo === receiptToUndo.receiptNo || activeReceipt.id === receiptToUndo.id)
+      ) {
+        setActiveReceipt(null);
       }
-    );
-
-    // 7. Close modals
-    setUndoModalData(null);
-    if (activeReceipt && (activeReceipt.receiptNo === receiptToUndo.receiptNo || activeReceipt.id === receiptToUndo.id)) {
-      setActiveReceipt(null);
+    } catch (err) {
+      console.error('Error while undoing payment:', err);
+    } finally {
+      setIsUndoingPayment(false);
     }
   };
 
@@ -875,7 +941,7 @@ export default function Fees({
                               <button 
                                 className="undo-action-btn"
                                 title="Undo Mistaken Payment"
-                                onClick={() => handleRequestUndoForStudent(item.studentId, item.monthYearLabel || item.cycleMonth || currentMonth)}
+                                onClick={() => handleRequestUndoForStudent(item.studentId, currentMonth)}
                               >
                                 <RotateCcw size={12} />
                                 <span>Undo</span>
@@ -1517,6 +1583,7 @@ export default function Fees({
               <button 
                 type="button" 
                 className="btn btn-secondary" 
+                disabled={isUndoingPayment}
                 onClick={() => setUndoModalData(null)}
               >
                 Cancel / Keep Payment
@@ -1524,10 +1591,11 @@ export default function Fees({
               <button 
                 type="button" 
                 className="btn btn-danger flex items-center gap-2"
+                disabled={isUndoingPayment}
                 onClick={() => handleConfirmUndoPayment(undoModalData)}
               >
                 <RotateCcw size={16} />
-                <span>Yes, Undo Payment</span>
+                <span>{isUndoingPayment ? 'Undoing Payment...' : 'Yes, Undo Payment'}</span>
               </button>
             </div>
           </div>

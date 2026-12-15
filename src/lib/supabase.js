@@ -611,8 +611,13 @@ export async function syncTuitionDataToSupabase(data) {
         }));
       if (receiptRows.length > 0) {
         await supabase.from('payment_receipts').upsert(receiptRows, { onConflict: 'receipt_no' });
-        const validNos = receiptRows.map(r => `'${r.receipt_no}'`);
-        await supabase.from('payment_receipts').delete().not('receipt_no', 'in', `(${validNos.join(',')})`);
+        const validNos = receiptRows
+          .map(r => r.receipt_no)
+          .filter(Boolean)
+          .map(no => `"${String(no).replace(/"/g, '\\"')}"`);
+        if (validNos.length > 0) {
+          await supabase.from('payment_receipts').delete().not('receipt_no', 'in', `(${validNos.join(',')})`);
+        }
       }
     } else if (Array.isArray(data.receipts) && data.receipts.length === 0) {
       await supabase.from('payment_receipts').delete().neq('id', 0);
