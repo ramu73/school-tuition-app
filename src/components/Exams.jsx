@@ -56,7 +56,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
 
   // Derive classes from students who are actually in the teacher's assigned batches
   const accessibleClassCodes = new Set(accessibleStudents.map(s => s.classCode));
-  const accessibleClasses = isTeacher && accessibleClassCodes.size > 0
+  const accessibleClasses = isTeacher
     ? classes.filter(c => accessibleClassCodes.has(c.code))
     : classes;
 
@@ -2026,15 +2026,17 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                             >
                               <Edit size={12} />
                             </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              style={{ padding: '5px 8px', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}
-                              onClick={() => setDeleteConfirmExam(exam)}
-                              title="Delete test and score records"
-                            >
-                              <Trash2 size={12} />
-                            </button>
+                            {!isTeacher && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                style={{ padding: '5px 8px', background: 'rgba(239, 68, 68, 0.15)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)' }}
+                                onClick={() => setDeleteConfirmExam(exam)}
+                                title="Delete test and score records"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -2318,16 +2320,18 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                       <Edit size={13} />
                       <span>Edit</span>
                     </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      onClick={() => setDeleteConfirmExam(currentExam)}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
-                      title="Delete this test"
-                    >
-                      <Trash2 size={13} />
-                      <span>Delete</span>
-                    </button>
+                    {!isTeacher && (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => setDeleteConfirmExam(currentExam)}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                        title="Delete this test"
+                      >
+                        <Trash2 size={13} />
+                        <span>Delete</span>
+                      </button>
+                    )}
                   </>
                 ) : (
                   <button
@@ -2469,7 +2473,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                     </select>
                   </div>
                 </th>
-                <th>School</th>
+                {!isTeacher && <th>School</th>}
                 <th style={{ width: '180px' }}>Marks (/{currentExam.totalMarks})</th>
                 <th>Percentage</th>
                 <th>Grade</th>
@@ -2479,7 +2483,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
             <tbody>
               {examStudents.length === 0 ? (
                 <tr>
-                  <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
+                  <td colSpan={!isTeacher ? 8 : 7} style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
                     No students currently enrolled in {classes.find(c => c.code === currentExam.classCode)?.name || selectedClass}.
                   </td>
                 </tr>
@@ -2539,7 +2543,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                         </select>
                       </td>
 
-                      <td className="text-xs text-secondary">{student.school || '—'}</td>
+                      {!isTeacher && <td className="text-xs text-secondary">{student.school || '—'}</td>}
                       <td>
                         <div className="mark-input-group">
                           <input
@@ -3413,7 +3417,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                   <div><strong>Student Name:</strong> {student.name}</div>
                   <div><strong>Roll No:</strong> {student.admissionNo}</div>
                   <div><strong>Standard:</strong> {standardName}</div>
-                  <div><strong>School:</strong> {student.school || 'Unspecified'}</div>
+                  {!isTeacher && <div><strong>School:</strong> {student.school || 'Unspecified'}</div>}
                 </div>
 
                 {/* Test & Performance Highlight Box */}

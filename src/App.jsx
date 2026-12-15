@@ -4,6 +4,7 @@ import Dashboard from './components/Dashboard';
 import Students from './components/Students';
 import Batches from './components/Batches';
 import Attendance from './components/Attendance';
+import TutorFeedbackView from './components/TutorFeedbackView';
 import Fees from './components/Fees';
 import Exams from './components/Exams';
 import BroadcastNotifications from './components/BroadcastNotifications';
@@ -89,12 +90,22 @@ class TabErrorBoundary extends React.Component {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(getAuthSession);
-  const [activeTab, setActiveTab] = useState(getAuthSession()?.role === USER_ROLES.PARENT ? 'parent-portal' : 'dashboard');
+  const getDefaultTabForRole = (role) => {
+    if (role === USER_ROLES.PARENT) return 'parent-portal';
+    if (role === USER_ROLES.TEACHER) return 'attendance';
+    return 'dashboard';
+  };
+  const [activeTab, setActiveTab] = useState(() => getDefaultTabForRole(getAuthSession()?.role));
   const [data, setData] = useState(getStoredData);
   const dataRef = useRef(data);
   useEffect(() => {
     dataRef.current = data;
   }, [data]);
+  useEffect(() => {
+    if (currentUser && !canAccessTab(currentUser, activeTab)) {
+      setActiveTab(getDefaultTabForRole(currentUser.role));
+    }
+  }, [currentUser, activeTab]);
   const [selectedClassFilter, setSelectedClassFilter] = useState('ALL');
   const [attendanceViewMode, setAttendanceViewMode] = useState('all-absentees');
   const [selectedAttendanceBatchId, setSelectedAttendanceBatchId] = useState('');
@@ -535,10 +546,9 @@ export default function App() {
               setCurrentUser(user);
               setLoginModalOpen(false);
               loadFromSupabase();
-              if (user.role === USER_ROLES.PARENT) {
-                setActiveTab('parent-portal');
-              } else {
-                setActiveTab('dashboard');
+              setActiveTab(getDefaultTabForRole(user.role));
+              if (user.role === USER_ROLES.TEACHER) {
+                setAttendanceViewMode('batch');
               }
             }}
           />
@@ -656,101 +666,142 @@ export default function App() {
           })()
         ) : (
 
-          <>
-            {activeTab === 'dashboard' && (
-              <Dashboard 
-                data={data} 
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                setActiveTab={setActiveTab}
-                setSelectedClassFilter={setSelectedClassFilter}
-                setAttendanceViewMode={setAttendanceViewMode}
-                onOpenAdmitModal={() => {
-                  if (hasPermission(currentUser, PERMISSIONS.MANAGE_STUDENTS)) {
-                    setActiveTab('students');
-                    setAdmitModalOpen(true);
-                  }
-                }}
-                onOpenFeeCollectModal={() => {
-                  if (hasPermission(currentUser, PERMISSIONS.COLLECT_FEES)) {
-                    setActiveTab('fees');
-                    setFeeCollectModalOpen(true);
-                  }
-                }}
-                onOpenInquiries={() => setInquiriesModalOpen(true)}
-                inquiriesCount={unreadInquiriesCount}
-              />
-            )}
+          (() => {
+            const isTeacherRole = currentUser?.role === USER_ROLES.TEACHER;
+            const teacherSafeData = isTeacherRole
+              ? {
+                  ...data,
+                  students: (data.students || []).map(s => ({
+                    id: s.id,
+                    name: s.name,
+                    classCode: s.classCode,
+                    batchId: s.batchId,
+                    status: s.status,
+                    admissionNo: s.admissionNo,
+                    admissionDate: s.admissionDate
+                  })),
+                  fees: [],
+                  receipts: [],
+                  announcements: []
+                }
+              : data;
+            const scopedSaveData = isTeacherRole
+              ? (updatedSlice, options) => handleSaveData((prev) => ({
+                  ...prev,
+                  attendance: updatedSlice.attendance ?? prev.attendance,
+                  exams: updatedSlice.exams ?? prev.exams,
+                  marks: updatedSlice.marks ?? prev.marks,
+                  tutorFeedback: updatedSlice.tutorFeedback ?? prev.tutorFeedback,
+                  homework: updatedSlice.homework ?? prev.homework
+                }), options)
+              : handleSaveData;
 
-            {activeTab === 'students' && canAccessTab(currentUser, 'students') && (
-              <Students 
-                data={data}
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                selectedClassFilter={selectedClassFilter}
-                setSelectedClassFilter={setSelectedClassFilter}
-                admitModalOpen={admitModalOpen}
-                setAdmitModalOpen={setAdmitModalOpen}
-                prefilledStudentData={prefilledStudentData}
-                onPreviewParentPortal={(student) => handleOpenParentPreview(student?.id)}
-              />
-            )}
+            return (
+              <>
+                {activeTab === 'dashboard' && canAccessTab(currentUser, 'dashboard') && (
+                  <Dashboard 
+                    data={data} 
+                    currentUser={currentUser}
+                    onSaveData={handleSaveData}
+                    setActiveTab={setActiveTab}
+                    setSelectedClassFilter={setSelectedClassFilter}
+                    setAttendanceViewMode={setAttendanceViewMode}
+                    onOpenAdmitModal={() => {
+                      if (hasPermission(currentUser, PERMISSIONS.MANAGE_STUDENTS)) {
+                        setActiveTab('students');
+                        setAdmitModalOpen(true);
+                      }
+                    }}
+                    onOpenFeeCollectModal={() => {
+                      if (hasPermission(currentUser, PERMISSIONS.COLLECT_FEES)) {
+                        setActiveTab('fees');
+                        setFeeCollectModalOpen(true);
+                      }
+                    }}
+                    onOpenInquiries={() => setInquiriesModalOpen(true)}
+                    inquiriesCount={unreadInquiriesCount}
+                  />
+                )}
 
-            {activeTab === 'batches' && (
-              <Batches 
-                data={data}
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                setActiveTab={setActiveTab}
-                setSelectedClassFilter={setSelectedClassFilter}
-                onSelectBatchForAttendance={(batchId) => {
-                  setSelectedAttendanceBatchId(batchId);
-                  setAttendanceViewMode('batch');
-                }}
-              />
-            )}
+                {activeTab === 'students' && canAccessTab(currentUser, 'students') && (
+                  <Students 
+                    data={data}
+                    currentUser={currentUser}
+                    onSaveData={handleSaveData}
+                    selectedClassFilter={selectedClassFilter}
+                    setSelectedClassFilter={setSelectedClassFilter}
+                    admitModalOpen={admitModalOpen}
+                    setAdmitModalOpen={setAdmitModalOpen}
+                    prefilledStudentData={prefilledStudentData}
+                    onPreviewParentPortal={(student) => handleOpenParentPreview(student?.id)}
+                  />
+                )}
 
-            {activeTab === 'attendance' && (
-              <Attendance 
-                data={data} 
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                viewMode={attendanceViewMode}
-                onViewModeChange={setAttendanceViewMode}
-                selectedBatchId={selectedAttendanceBatchId}
-                onSelectedBatchChange={setSelectedAttendanceBatchId}
-              />
-            )}
+                {activeTab === 'batches' && canAccessTab(currentUser, 'batches') && (
+                  <Batches 
+                    data={data}
+                    currentUser={currentUser}
+                    onSaveData={handleSaveData}
+                    setActiveTab={setActiveTab}
+                    setSelectedClassFilter={setSelectedClassFilter}
+                    onSelectBatchForAttendance={(batchId) => {
+                      setSelectedAttendanceBatchId(batchId);
+                      setAttendanceViewMode('batch');
+                    }}
+                  />
+                )}
 
-            {activeTab === 'fees' && canAccessTab(currentUser, 'fees') && (
-              <Fees 
-                data={data}
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                feeCollectModalOpen={feeCollectModalOpen}
-                setFeeCollectModalOpen={setFeeCollectModalOpen}
-              />
-            )}
+                {activeTab === 'attendance' && canAccessTab(currentUser, 'attendance') && (
+                  <Attendance 
+                    data={teacherSafeData} 
+                    currentUser={currentUser}
+                    onSaveData={scopedSaveData}
+                    viewMode={isTeacherRole ? 'batch' : attendanceViewMode}
+                    onViewModeChange={setAttendanceViewMode}
+                    selectedBatchId={selectedAttendanceBatchId}
+                    onSelectedBatchChange={setSelectedAttendanceBatchId}
+                  />
+                )}
 
-            {activeTab === 'exams' && (
-              <Exams 
-                data={data}
-                currentUser={currentUser}
-                onSaveData={handleSaveData}
-                initialClassFilter={selectedClassFilter !== 'ALL' ? selectedClassFilter : undefined}
-              />
-            )}
+                {activeTab === 'feedback' && canAccessTab(currentUser, 'feedback') && (
+                  <TutorFeedbackView 
+                    data={teacherSafeData}
+                    currentUser={currentUser}
+                    onSaveData={scopedSaveData}
+                  />
+                )}
 
-            {activeTab === 'notifications' && (
-              <TabErrorBoundary tabName="Broadcast & Notices" tabKey="notifications" onResetTab={() => setActiveTab('dashboard')}>
-                <BroadcastNotifications 
-                  data={data}
-                  currentUser={currentUser}
-                  onSaveData={handleSaveData}
-                />
-              </TabErrorBoundary>
-            )}
-          </>
+                {activeTab === 'fees' && canAccessTab(currentUser, 'fees') && (
+                  <Fees 
+                    data={data}
+                    currentUser={currentUser}
+                    onSaveData={handleSaveData}
+                    feeCollectModalOpen={feeCollectModalOpen}
+                    setFeeCollectModalOpen={setFeeCollectModalOpen}
+                  />
+                )}
+
+                {activeTab === 'exams' && canAccessTab(currentUser, 'exams') && (
+                  <Exams 
+                    data={teacherSafeData}
+                    currentUser={currentUser}
+                    onSaveData={scopedSaveData}
+                    initialClassFilter={selectedClassFilter !== 'ALL' ? selectedClassFilter : undefined}
+                  />
+                )}
+
+                {activeTab === 'notifications' && canAccessTab(currentUser, 'notifications') && (
+                  <TabErrorBoundary tabName="Broadcast & Notices" tabKey="notifications" onResetTab={() => setActiveTab('dashboard')}>
+                    <BroadcastNotifications 
+                      data={data}
+                      currentUser={currentUser}
+                      onSaveData={handleSaveData}
+                    />
+                  </TabErrorBoundary>
+                )}
+              </>
+            );
+          })()
         )}
       </main>
 

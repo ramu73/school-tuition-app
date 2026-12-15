@@ -70,8 +70,9 @@ export default function Attendance({
     : classes;
 
   // View Mode: 'all-absentees' (Consolidated master list) vs 'batch' (Batch-by-batch roll call)
+  // Tutors strictly see batch roll call for their assigned batch(es) only
   const [internalViewMode, setInternalViewMode] = useState(propViewMode || (isTeacher ? 'batch' : 'all-absentees'));
-  const currentViewMode = propViewMode !== undefined ? propViewMode : internalViewMode;
+  const currentViewMode = isTeacher ? 'batch' : (propViewMode !== undefined ? propViewMode : internalViewMode);
 
   const setViewMode = (mode) => {
     setInternalViewMode(mode);
@@ -621,7 +622,7 @@ export default function Attendance({
       const q = batchSearchQuery.toLowerCase().trim();
       const matchName = s.name.toLowerCase().includes(q);
       const matchRoll = s.admissionNo && s.admissionNo.toLowerCase().includes(q);
-      const matchSchool = s.school && s.school.toLowerCase().includes(q);
+      const matchSchool = !isTeacher && s.school && s.school.toLowerCase().includes(q);
       if (!matchName && !matchRoll && !matchSchool) return false;
     }
     return true;
@@ -691,7 +692,8 @@ export default function Attendance({
           </p>
         </div>
 
-        {/* Segmented View Mode Switcher */}
+        {/* Segmented View Mode Switcher (Admin only; Tutors strictly mark their assigned batch roll call) */}
+        {!isTeacher && (
         <div className="mode-toggle-group">
           <button
             type="button"
@@ -731,6 +733,7 @@ export default function Attendance({
             )}
           </button>
         </div>
+        )}
       </div>
 
       {/* ========================================================================= */}
@@ -1241,7 +1244,7 @@ export default function Attendance({
           )}
 
           {/* Top Banner if there are absentees across tuition */}
-          {allAbsenteesForDate.length > 0 && (
+          {!isTeacher && allAbsenteesForDate.length > 0 && (
             <div className="center-absentees-banner glass-card">
               <div className="banner-left">
                 <AlertTriangle size={17} className="text-rose" />
@@ -1397,6 +1400,7 @@ export default function Attendance({
               </div>
 
               <div className="batch-actions-right ml-auto flex items-center gap-2">
+                {!isTeacher && (
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm flex items-center gap-1.5"
@@ -1410,6 +1414,7 @@ export default function Attendance({
                   <span>🌴</span>
                   <span>{isDeclaredHoliday ? 'Holiday Set' : 'Declare Holiday'}</span>
                 </button>
+                )}
 
                 {batchPendingCount > 0 ? (
                   <button
@@ -1636,7 +1641,9 @@ export default function Attendance({
                               <td className="font-mono text-xs text-muted">{student.admissionNo}</td>
                               <td>
                                 <div className="font-semibold text-white">{student.name}</div>
-                                <div className="text-xs text-muted">{student.school || 'School unspecified'}</div>
+                                {!isTeacher && (
+                                  <div className="text-xs text-muted">{student.school || 'School unspecified'}</div>
+                                )}
                               </td>
                               <td>
                                 <span className="badge badge-class">

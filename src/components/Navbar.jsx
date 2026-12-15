@@ -109,13 +109,14 @@ export default function Navbar({
   }, [sidebarOpen]);
 
   const allNavItems = [
-    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] },
+    { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard, roles: [USER_ROLES.ADMIN] },
     { id: 'students', label: 'Students', shortLabel: 'Students', icon: Users, roles: [USER_ROLES.ADMIN] },
-    { id: 'batches', label: 'Batches & Timing', shortLabel: 'Batches', icon: CalendarDays, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] },
+    { id: 'batches', label: 'Batches & Timing', shortLabel: 'Batches', icon: CalendarDays, roles: [USER_ROLES.ADMIN] },
     { id: 'attendance', label: 'Attendance', shortLabel: 'Attendance', icon: CheckSquare, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] },
+    { id: 'feedback', label: 'Tutor Feedback', shortLabel: 'Feedback', icon: Sparkles, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] },
     { id: 'fees', label: 'Tuition Fees', shortLabel: 'Fees', icon: IndianRupee, roles: [USER_ROLES.ADMIN] },
     { id: 'exams', label: 'Exams & Marks', shortLabel: 'Exams', icon: BookOpen, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] },
-    { id: 'notifications', label: 'Broadcast & Notices', shortLabel: 'Notices', icon: Megaphone, roles: [USER_ROLES.ADMIN, USER_ROLES.TEACHER] }
+    { id: 'notifications', label: 'Broadcast & Notices', shortLabel: 'Notices', icon: Megaphone, roles: [USER_ROLES.ADMIN] }
   ];
 
   // Filter navigation items by role
@@ -139,7 +140,7 @@ export default function Navbar({
             <Menu size={20} />
           </button>
 
-          <div className="navbar-brand" onClick={() => currentUser?.role !== USER_ROLES.PARENT && setActiveTab('dashboard')}>
+          <div className="navbar-brand" onClick={() => currentUser?.role !== USER_ROLES.PARENT && setActiveTab(currentUser?.role === USER_ROLES.TEACHER ? 'attendance' : 'dashboard')}>
             <div className="brand-logo-box">
               <HayagrivaLogo size={36} showGlow={true} />
             </div>
