@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Database, 
   Copy, 
@@ -52,8 +52,6 @@ import {
 } from '../lib/auth';
 
 export default function SettingsModal({ isOpen, onClose, onDataReset, batches = [], students = [], onSaveData }) {
-  if (!isOpen) return null;
-
   const [activeSettingsTab, setActiveSettingsTab] = useState('database');
 
   // Supabase Config State
@@ -114,6 +112,18 @@ export default function SettingsModal({ isOpen, onClose, onDataReset, batches = 
   // Per-teacher class filter in student picker (e.g. 'ALL', 'CLASS_10', 'CLASS_9')
   const [teacherStudentClassFilter, setTeacherStudentClassFilter] = useState({});
   const [isSyncingFaculty, setIsSyncingFaculty] = useState(false);
+  const [isCreatingTeacher, setIsCreatingTeacher] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      const latest = getStaffAccounts();
+      setTeachers(latest.teachers || []);
+      setAdminUser(latest.admin?.username || 'admin');
+      setAdminPass(latest.admin?.password || 'admin123');
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const handleSyncTeachersToDb = async () => {
     setIsSyncingFaculty(true);
@@ -386,59 +396,91 @@ export default function SettingsModal({ isOpen, onClose, onDataReset, batches = 
 
   const handleAddNewTeacher = async (e) => {
     e.preventDefault();
+    if (isCreatingTeacher) return;
+
     const errors = {};
     if (!newTeacherName || newTeacherName.trim().length < 2) {
       errors.newTeacherName = 'Please enter a valid teacher name (min 2 characters).';
     }
-    if (!newTeacherUsername || newTeacherUsername.trim().length < 3) {
+    const cleanUser = (newTeacherUsername || '').trim();
+    if (!cleanUser || cleanUser.length < 3) {
       errors.newTeacherUsername = 'Teacher username must be at least 3 characters.';
+    } else if (/\s/.test(cleanUser)) {
+      errors.newTeacherUsername = 'Username cannot contain spaces.';
     }
     if (!newTeacherPassword || newTeacherPassword.trim().length < 6) {
       errors.newTeacherPassword = 'Password must be at least 6 characters.';
     }
+    if (newTeacherEmail && newTeacherEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newTeacherEmail.trim())) {
+      errors.newTeacherEmail = 'Please enter a valid email address or leave it blank.';
+    }
 
     if (Object.keys(errors).length > 0) {
+      errors.form = Object.values(errors)[0];
       setTeacherErrors(errors);
       logger.warn(logger.CATEGORIES.VALIDATION, 'Teacher creation validation failed', errors);
       return;
     }
 
-    const res = addTeacherAccount({
-      name: newTeacherName.trim(),
-      subject: newTeacherSubject.trim(),
-      username: newTeacherUsername.trim(),
-      password: newTeacherPassword.trim(),
-      phone: newTeacherPhone ? newTeacherPhone.trim() : '',
-      email: newTeacherEmail ? newTeacherEmail.trim() : '',
-      assignedBatchIds: newTeacherBatches,
-      assignedStudentIds: newTeacherStudents
-    });
+    setIsCreatingTeacher(true);
+    try {
+      const createdName = newTeacherName.trim();
+      const createdSubject = newTeacherSubject.trim();
+      const createdUsername = cleanUser;
 
-    if (res.success) {
+      const res = addTeacherAccount({
+        name: createdName,
+        subject: createdSubject,
+        username: createdUsername,
+        password: newTeacherPassword.trim(),
+        phone: newTeacherPhone ? newTeacherPhone.trim() : '',
+        email: newTeacherEmail ? newTeacherEmail.trim() : '',
+        assignedBatchIds: newTeacherBatches,
+        assignedStudentIds: newTeacherStudents
+      });
+
+      if (!res || !res.success) {
+        const errMsg = res?.message || res?.error || 'Failed to create teacher account.';
+        const fieldErrs = { form: errMsg };
+        if (errMsg.toLowerCase().includes('username') || errMsg.toLowerCase().includes('admin')) {
+          fieldErrs.newTeacherUsername = errMsg;
+        }
+        setTeacherErrors(fieldErrs);
+        setStaffMsg({ type: 'error', text: errMsg });
+        return;
+      }
+
       setTeachers(getTeacherAccounts());
       setShowAddTeacher(false);
       setTeacherErrors({});
-      logger.action(null, 'CREATE_TEACHER', `Created faculty account for ${newTeacherName.trim()} (@${newTeacherUsername.trim()})`);
+      logger.action(null, 'CREATE_TEACHER', `Created faculty account for ${createdName} (@${createdUsername})`);
 
-      // If batches were assigned, update their tutor in data.batches so Batches and Timetable display the new teacher!
+      // If batches were assigned, update their tutor in data.batches so Batches and Timetable display the new teacher
       if (newTeacherBatches.length > 0) {
         const stored = getStoredData();
+        const batchIdSet = new Set(newTeacherBatches.map(String));
         const updatedBatches = (stored.batches || []).map(b => {
-          if (newTeacherBatches.includes(b.id)) {
-            return { ...b, tutor: `${newTeacherName.trim()} (${newTeacherSubject.trim() || 'Faculty'})` };
+          if (batchIdSet.has(String(b.id))) {
+            return { ...b, tutor: `${createdName} (${createdSubject || 'Faculty'})` };
           }
           return b;
         });
         if (typeof onSaveData === 'function') {
-          onSaveData({ ...stored, batches: updatedBatches });
+          await onSaveData({ ...stored, batches: updatedBatches });
         } else {
           saveStoredData({ ...stored, batches: updatedBatches });
         }
       }
 
-      // Always sync to Supabase PostgreSQL so other devices / logins immediately have the new teacher in Database
-      const syncRes = await syncStaffAccountsToSupabase(getStaffAccounts());
-      const dbSynced = syncRes && syncRes.success;
+      // Sync to Supabase PostgreSQL if configured
+      const isDbConnected = getSupabaseConfig().isConnected;
+      let dbSynced = false;
+      let syncErrDetail = '';
+      if (isDbConnected) {
+        const syncRes = await syncStaffAccountsToSupabase(getStaffAccounts());
+        dbSynced = Boolean(syncRes && syncRes.success);
+        syncErrDetail = syncRes?.error || syncRes?.message || 'Database sync issue';
+      }
 
       setNewTeacherName('');
       setNewTeacherSubject('');
@@ -450,22 +492,26 @@ export default function SettingsModal({ isOpen, onClose, onDataReset, batches = 
       setNewTeacherStudents([]);
       setNewTeacherStudentQuery('');
 
-      if (dbSynced) {
-        setStaffMsg({ 
-          type: 'success', 
-          text: `✓ Teacher "${newTeacherName.trim()}" account created & saved to Supabase Database (staff_accounts)!` 
+      if (!isDbConnected || dbSynced) {
+        setStaffMsg({
+          type: 'success',
+          text: isDbConnected
+            ? `✓ Teacher "${createdName}" account created & saved to Supabase Database!`
+            : `✓ Teacher "${createdName}" account created & saved locally!`
         });
       } else {
-        const errDetail = syncRes?.error || syncRes?.message || 'Database sync issue';
-        setStaffMsg({ 
-          type: 'warning', 
-          text: `Teacher "${newTeacherName.trim()}" saved locally, but database sync returned: ${errDetail}` 
+        setStaffMsg({
+          type: 'warning',
+          text: `Teacher "${createdName}" created locally, but database sync returned: ${syncErrDetail}`
         });
       }
       setTimeout(() => setStaffMsg(null), 5000);
-    } else {
-      setStaffMsg({ type: 'error', text: res.message || 'Failed to create teacher' });
-      setTimeout(() => setStaffMsg(null), 4000);
+    } catch (err) {
+      const errMsg = `Failed to create teacher: ${err?.message || 'Unexpected error'}`;
+      setTeacherErrors({ form: errMsg });
+      setStaffMsg({ type: 'error', text: errMsg });
+    } finally {
+      setIsCreatingTeacher(false);
     }
   };
 
@@ -1073,7 +1119,11 @@ END $$;`;
                     <button 
                       type="button" 
                       className="btn btn-success btn-sm"
-                      onClick={() => setShowAddTeacher(true)}
+                      onClick={() => {
+                        setTeacherErrors({});
+                        setStaffMsg(null);
+                        setShowAddTeacher(true);
+                      }}
                     >
                       <Plus size={14} />
                       <span>Add New Teacher</span>
@@ -1081,6 +1131,13 @@ END $$;`;
                   )}
                 </div>
               </div>
+
+              {staffMsg && (
+                <div className={`connection-alert ${staffMsg.type === 'success' ? 'alert-success' : 'alert-danger'} mb-3`}>
+                  {staffMsg.type === 'success' ? <Check size={16} /> : <AlertTriangle size={16} />}
+                  <span>{staffMsg.text}</span>
+                </div>
+              )}
 
               {/* Database Status Info Banner */}
               <div className="flex items-center justify-between p-2 mb-3 rounded text-xs" style={{ background: 'rgba(99, 102, 241, 0.08)', border: '1px solid rgba(99, 102, 241, 0.2)' }}>
@@ -1107,7 +1164,7 @@ END $$;`;
                       <X size={16} />
                     </button>
                   </div>
-                  <form onSubmit={handleAddNewTeacher}>
+                  <form onSubmit={handleAddNewTeacher} noValidate>
                     <div className="form-grid-2">
                       <div className="form-group mb-2">
                         <label className="form-label">Teacher Name *</label>
@@ -1118,7 +1175,7 @@ END $$;`;
                           value={newTeacherName}
                           onChange={(e) => {
                             setNewTeacherName(e.target.value);
-                            if (teacherErrors.newTeacherName) setTeacherErrors(prev => ({ ...prev, newTeacherName: null }));
+                            if (teacherErrors.newTeacherName || teacherErrors.form) setTeacherErrors(prev => ({ ...prev, newTeacherName: null, form: null }));
                           }}
                         />
                         {teacherErrors.newTeacherName && (
@@ -1146,7 +1203,7 @@ END $$;`;
                           value={newTeacherUsername}
                           onChange={(e) => {
                             setNewTeacherUsername(e.target.value);
-                            if (teacherErrors.newTeacherUsername) setTeacherErrors(prev => ({ ...prev, newTeacherUsername: null }));
+                            if (teacherErrors.newTeacherUsername || teacherErrors.form) setTeacherErrors(prev => ({ ...prev, newTeacherUsername: null, form: null }));
                           }}
                         />
                         {teacherErrors.newTeacherUsername && (
@@ -1164,7 +1221,7 @@ END $$;`;
                           value={newTeacherPassword}
                           onChange={(e) => {
                             setNewTeacherPassword(e.target.value);
-                            if (teacherErrors.newTeacherPassword) setTeacherErrors(prev => ({ ...prev, newTeacherPassword: null }));
+                            if (teacherErrors.newTeacherPassword || teacherErrors.form) setTeacherErrors(prev => ({ ...prev, newTeacherPassword: null, form: null }));
                           }}
                         />
                         {teacherErrors.newTeacherPassword && (
@@ -1188,10 +1245,18 @@ END $$;`;
                         <input 
                           type="email" 
                           placeholder="e.g. teacher@hayagriva.edu"
-                          className="form-input"
+                          className={`form-input ${teacherErrors.newTeacherEmail ? 'input-error' : ''}`}
                           value={newTeacherEmail}
-                          onChange={(e) => setNewTeacherEmail(e.target.value)}
+                          onChange={(e) => {
+                            setNewTeacherEmail(e.target.value);
+                            if (teacherErrors.newTeacherEmail) setTeacherErrors(prev => ({ ...prev, newTeacherEmail: null, form: null }));
+                          }}
                         />
+                        {teacherErrors.newTeacherEmail && (
+                          <span className="field-error-text" style={{ color: '#f87171', fontSize: '0.75rem', marginTop: '4px', display: 'block' }}>
+                            {teacherErrors.newTeacherEmail}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1290,17 +1355,28 @@ END $$;`;
                       </div>
                     </div>
 
+                    {teacherErrors.form && (
+                      <div className="connection-alert alert-danger mt-3 mb-2" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <AlertTriangle size={16} />
+                        <span>{teacherErrors.form}</span>
+                      </div>
+                    )}
+
                     <div className="flex justify-end gap-2 mt-3">
                       <button 
                         type="button" 
                         className="btn btn-secondary btn-sm"
-                        onClick={() => setShowAddTeacher(false)}
+                        disabled={isCreatingTeacher}
+                        onClick={() => {
+                          setShowAddTeacher(false);
+                          setTeacherErrors({});
+                        }}
                       >
                         Cancel
                       </button>
-                      <button type="submit" className="btn btn-primary btn-sm">
+                      <button type="submit" className="btn btn-primary btn-sm" disabled={isCreatingTeacher}>
                         <Plus size={14} />
-                        <span>Create Teacher Account</span>
+                        <span>{isCreatingTeacher ? 'Creating Account...' : 'Create Teacher Account'}</span>
                       </button>
                     </div>
                   </form>

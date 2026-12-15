@@ -1062,14 +1062,37 @@ export async function syncStaffAccountsToSupabase(accounts) {
     });
 
     if (rowsToUpsert.length > 0) {
-      const { error: upsertErr } = await supabase.from('staff_accounts').upsert(rowsToUpsert, { onConflict: 'id' });
+      // Align row IDs with existing staff_accounts usernames in Supabase to avoid UNIQUE(username) conflicts
+      const { data: existingRows } = await supabase
+        .from('staff_accounts')
+        .select('id, username');
+
+      const existingIdByUsername = new Map();
+      if (Array.isArray(existingRows)) {
+        existingRows.forEach(r => {
+          if (r.username) {
+            existingIdByUsername.set(String(r.username).trim().toLowerCase(), r.id);
+          }
+        });
+      }
+
+      const reconciledRows = rowsToUpsert.map(row => {
+        const key = String(row.username || '').trim().toLowerCase();
+        const existingId = existingIdByUsername.get(key);
+        return existingId ? { ...row, id: existingId } : row;
+      });
+
+      const { error: upsertErr } = await supabase.from('staff_accounts').upsert(reconciledRows, { onConflict: 'id' });
       if (upsertErr) {
         console.warn('Could not upsert staff_accounts to Supabase:', upsertErr);
         return { success: false, error: upsertErr.message };
       }
 
       // Safely delete only those teacher accounts in Supabase that were removed locally
-      const validTeacherIds = teachersList.map(t => t.id).filter(Boolean);
+      const validTeacherIds = reconciledRows
+        .filter(r => r.role === 'TEACHER')
+        .map(r => r.id)
+        .filter(Boolean);
       const { data: existingDbTeachers } = await supabase
         .from('staff_accounts')
         .select('id')
