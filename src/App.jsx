@@ -686,14 +686,19 @@ export default function App() {
                 }
               : data;
             const scopedSaveData = isTeacherRole
-              ? (updatedSlice, options) => handleSaveData((prev) => ({
-                  ...prev,
-                  attendance: updatedSlice.attendance ?? prev.attendance,
-                  exams: updatedSlice.exams ?? prev.exams,
-                  marks: updatedSlice.marks ?? prev.marks,
-                  tutorFeedback: updatedSlice.tutorFeedback ?? prev.tutorFeedback,
-                  homework: updatedSlice.homework ?? prev.homework
-                }), options)
+              ? (updatedSliceOrUpdater, options) => handleSaveData((prev) => {
+                  const resolved = typeof updatedSliceOrUpdater === 'function'
+                    ? updatedSliceOrUpdater(prev)
+                    : updatedSliceOrUpdater;
+                  return {
+                    ...prev,
+                    attendance: resolved?.attendance ?? prev.attendance,
+                    exams: resolved?.exams ?? prev.exams,
+                    marks: resolved?.marks ?? prev.marks,
+                    tutorFeedback: resolved?.tutorFeedback ?? prev.tutorFeedback,
+                    homework: resolved?.homework ?? prev.homework
+                  };
+                }, options)
               : handleSaveData;
 
             return (
