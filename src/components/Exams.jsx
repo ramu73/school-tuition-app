@@ -698,17 +698,19 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
   };
 
   const handleOpenCreateModal = (forcedClassCode = null) => {
-    const targetCls = forcedClassCode || selectedClass || accessibleClasses[0]?.code || 'CLASS_10';
+    const dirClass = (typeof directoryClassFilter === 'string' && directoryClassFilter !== 'ALL') ? directoryClassFilter : null;
+    const targetCls = forcedClassCode || dirClass || selectedClass || accessibleClasses[0]?.code || 'CLASS_10';
     const weekNum = getCurrentWeekOfMonth();
     const subs = getSubjectsForClass(targetCls);
     const chosenSub = subs.includes('Mathematics') ? 'Mathematics' : (subs[0] || 'Mathematics');
+    const defaultToSingle = Boolean(forcedClassCode || isTeacher);
 
     setNewExamData({
       week: `WEEK_${weekNum}`,
       title: `Week ${weekNum} Test - ${chosenSub}`,
       classCode: targetCls,
-      targetMode: forcedClassCode ? 'SINGLE_CLASS' : 'ALL_CLASSES',
-      selectedClasses: accessibleClasses.map(c => c.code),
+      targetMode: defaultToSingle ? 'SINGLE_CLASS' : 'ALL_CLASSES',
+      selectedClasses: defaultToSingle ? [targetCls] : accessibleClasses.map(c => c.code),
       subject: chosenSub,
       customSubject: '',
       totalMarks: 50,
@@ -742,9 +744,10 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
       errors.date = 'Please select a valid exam date.';
     }
 
-    const targetClassCodes = newExamData.targetMode === 'SINGLE_CLASS'
+    const rawTargets = newExamData.targetMode === 'SINGLE_CLASS'
       ? [newExamData.classCode]
       : (newExamData.selectedClasses && newExamData.selectedClasses.length > 0 ? newExamData.selectedClasses : []);
+    const targetClassCodes = [...new Set(rawTargets.filter(Boolean))];
 
     if (targetClassCodes.length === 0) {
       errors.targetClasses = 'Please select at least one standard/class.';
@@ -1632,10 +1635,10 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
         <button
           className="btn btn-primary flex items-center gap-2"
           onClick={() => handleOpenCreateModal()}
-          title="Schedule Week 1–5 Test for all classes at once"
+          title={isTeacher ? 'Schedule a test for your selected class' : 'Schedule Week 1–5 Test for all classes at once'}
         >
           <Sparkles size={16} />
-          <span>Create New Test (Week 1–5 / All Classes)</span>
+          <span>{isTeacher ? 'Create New Test' : 'Create New Test (Week 1–5 / All Classes)'}</span>
         </button>
       </div>
 
