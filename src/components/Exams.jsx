@@ -26,6 +26,7 @@ import {
 import { generateNextId } from '../lib/storage';
 import { logger } from '../lib/logger';
 import { deleteExamFromSupabase } from '../lib/supabase';
+import InstitutionalCardHeader from './InstitutionalCardHeader';
 
 export default function Exams({ data, currentUser, onSaveData, initialClassFilter }) {
   const { exams = [], marks = [], students = [], classes = [], batches = [] } = data;
@@ -3407,13 +3408,9 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                 </button>
               </div>
 
-              {/* Exact Clean Minimal White Certificate Sheet */}
+              {/* Official Hayagriva Branded Scorecard Certificate Sheet */}
               <div id="scorecard-capture-card" className="scorecard-paper printable-card">
-                {/* Header Banner */}
-                <div className="scorecard-banner">
-                  <h3 className="scorecard-inst">HAYAGRIVA TUTORIALS</h3>
-                  <div className="scorecard-sub">Student Performance Assessment Report</div>
-                </div>
+                <InstitutionalCardHeader documentTitle="Academic Performance Scorecard" />
 
                 {/* Student Details Grid */}
                 <div className="scorecard-details">
@@ -3425,17 +3422,26 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
 
                 {/* Test & Performance Highlight Box */}
                 <div className="scorecard-marks-highlight">
-                  <div className="score-circle" style={isAbsent ? { background: '#D97706' } : {}}>
+                  <div
+                    className="score-circle"
+                    style={
+                      isAbsent
+                        ? { background: '#D97706', boxShadow: '0 4px 10px rgba(217, 119, 6, 0.25)' }
+                        : isPassed
+                        ? { background: 'linear-gradient(135deg, #052B76 0%, #379330 100%)', boxShadow: '0 4px 12px rgba(5, 43, 118, 0.28)' }
+                        : { background: '#052B76', boxShadow: '0 4px 12px rgba(5, 43, 118, 0.25)' }
+                    }
+                  >
                     <div className="score-num" style={isAbsent ? { fontSize: '1.25rem' } : {}}>{marksObtained}</div>
                     <div className="score-denom">/ {totalMarks}</div>
                   </div>
 
                   <div className="score-summary">
-                    <div className="font-bold text-lg text-slate-900" style={{ fontSize: '1.15rem', color: '#0F172A' }}>
+                    <div className="font-bold text-lg" style={{ fontSize: '1.1rem', color: '#052B76' }}>
                       {exam.title}
                     </div>
-                    <div className="text-xs text-muted" style={{ fontSize: '0.825rem', color: '#64748B' }}>
-                      Subject: <strong>{studentSubject}</strong> ({exam.date})
+                    <div className="text-xs text-muted" style={{ fontSize: '0.825rem', color: '#475569' }}>
+                      Subject: <strong style={{ color: '#052B76' }}>{studentSubject}</strong> • Date: {exam.date}
                     </div>
 
                     <div className="mt-2 flex items-center gap-2">
@@ -3458,7 +3464,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
                           >
                             Grade {gradeInfo.grade}
                           </span>
-                          <span className="text-xs font-bold text-slate-700">
+                          <span className="text-xs font-bold" style={{ color: isPassed ? '#379330' : '#B45309' }}>
                             {isPassed ? 'Status: PASSED' : 'Status: Needs Revision'}
                           </span>
                         </>
@@ -3469,7 +3475,12 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
 
                 {/* Tutor Remarks */}
                 <div className="scorecard-teacher-remarks">
-                  <strong>Tutor Remarks:</strong> {mark?.remarks || (isAbsent ? 'Student was absent for this test.' : isPassed ? 'Good effort! Continue consistent practice.' : 'Needs improvement')}
+                  <strong style={{ color: '#052B76' }}>Tutor Remarks:</strong> {mark?.remarks || (isAbsent ? 'Student was absent for this test.' : isPassed ? 'Good effort! Continue consistent practice.' : 'Needs improvement')}
+                </div>
+
+                <div className="scorecard-helpdesk-footer">
+                  <span>Hayagriva Tutorials • Official Assessment Card</span>
+                  <span>Parent Helpdesk: 📞 9848266892</span>
                 </div>
               </div>
 
@@ -4012,15 +4023,16 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
           margin-bottom: 16px;
         }
         .scorecard-inst {
-          font-family: var(--font-heading);
+          font-family: 'Times New Roman', Georgia, serif, var(--font-heading);
           font-size: 1.25rem;
-          color: #1e1b4b;
+          color: #052B76;
           font-weight: 800;
           margin: 0;
         }
         .scorecard-sub {
           font-size: 0.775rem;
-          color: #475569;
+          color: #379330;
+          font-weight: 700;
           margin-top: 4px;
         }
         .scorecard-details {
@@ -4030,12 +4042,13 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
           font-size: 0.8125rem;
           margin-bottom: 16px;
           background: #f8fafc;
+          border: 1px solid #dbe4f0;
           padding: 14px 16px;
           border-radius: var(--radius-sm);
           color: #1e293b;
         }
         .scorecard-details strong {
-          color: #0f172a;
+          color: #052B76;
         }
         .scorecard-marks-highlight {
           display: flex;
@@ -4043,6 +4056,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
           gap: 20px;
           padding: 16px;
           background: #f1f5f9;
+          border: 1px solid #dbe4f0;
           border-radius: var(--radius-md);
           margin-bottom: 16px;
         }
@@ -4050,14 +4064,14 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
           width: 76px;
           height: 76px;
           border-radius: var(--radius-full);
-          background: #4f46e5;
+          background: #052B76;
           color: white;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
           flex-shrink: 0;
-          box-shadow: 0 4px 10px rgba(79, 70, 229, 0.25);
+          box-shadow: 0 4px 12px rgba(5, 43, 118, 0.28);
         }
         .score-num {
           font-size: 1.45rem;
@@ -4066,7 +4080,7 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
         }
         .score-denom {
           font-size: 0.75rem;
-          opacity: 0.8;
+          opacity: 0.85;
           margin-top: 2px;
         }
         .score-summary {
@@ -4076,10 +4090,11 @@ export default function Exams({ data, currentUser, onSaveData, initialClassFilte
         }
         .scorecard-teacher-remarks {
           padding: 12px 14px;
-          background: #f8fafc;
-          border-left: 3px solid #4f46e5;
+          background: #f0fdf4;
+          border: 1px solid rgba(55, 147, 48, 0.2);
+          border-left: 3.5px solid #379330;
           font-size: 0.8125rem;
-          color: #334155;
+          color: #1e293b;
           border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
         }
 

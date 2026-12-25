@@ -30,7 +30,7 @@ import {
 import { generateNextId } from '../lib/storage';
 import { logger } from '../lib/logger';
 import { deletePaymentReceiptFromSupabase, updateFeeRecordPaymentInSupabase } from '../lib/supabase';
-import HayagrivaLogo from './HayagrivaLogo';
+import InstitutionalCardHeader from './InstitutionalCardHeader';
 
 
 export default function Fees({ 
@@ -1406,28 +1406,10 @@ export default function Fees({
             </div>
 
             <div className="receipt-paper" id="printable-tuition-receipt">
-              <div className="receipt-banner">
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginBottom: '4px' }}>
-                  <HayagrivaLogo size={34} showText={false} />
-                  <div className="tuition-logo-title">
-                    <span className="brand-name-hayagriva">HAYAGRIVA</span>
-                    <span className="brand-name-tutorials"> TUTORIALS</span>
-                  </div>
-                </div>
-                <div className="tuition-motto brand-tagline-motto">LEARN • GROW • SUCCEED</div>
-                <div className="tuition-address">
-                  8-3-825/5/5/2, Yellareddyguda, Srinagar Colony, Hyderabad - 500073
-                </div>
-                <div className="tuition-contact">
-                  Classes 1 to X (State, CBSE & ICSE) • 📞 9848266892 / 9849473251 • ✉️ hayagrivatutorials9@gmail.com
-                </div>
-                <div className="tuition-maths-tag">
-                  ★ SPECIAL FOCUS ON MATHEMATICS: Strong Concepts • Smart Methods • Better Results
-                </div>
-              </div>
-
-
-              <div className="receipt-divider-dashed" />
+              <InstitutionalCardHeader
+                documentTitle="Official Tuition Fee Receipt"
+                showMathsTag={true}
+              />
 
               <div className="receipt-meta-grid">
                 <div>
@@ -1906,14 +1888,18 @@ export default function Fees({
         }
         .receipt-student-box {
           background: #f8fafc;
-          border: 1px solid #e2e8f0;
+          border: 1px solid #dbe4f0;
           border-radius: var(--radius-sm);
           padding: 12px 16px;
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: 10px;
+          gap: 10px 16px;
           margin-bottom: 16px;
           font-size: 0.84rem;
+        }
+        .receipt-student-box .meta-label {
+          color: #052B76;
+          font-weight: 700;
         }
         .receipt-breakdown-table {
           width: 100%;
@@ -1922,11 +1908,12 @@ export default function Fees({
           margin-bottom: 14px;
         }
         .receipt-breakdown-table th {
-          background: #f1f5f9;
+          background: rgba(5, 43, 118, 0.08);
           padding: 8px 12px;
-          border-bottom: 1px solid #cbd5e1;
+          border-bottom: 1.5px solid rgba(5, 43, 118, 0.25);
           text-align: left;
-          color: #334155;
+          color: #052B76;
+          font-weight: 700;
         }
         .receipt-breakdown-table td {
           padding: 10px 12px;
@@ -1937,12 +1924,14 @@ export default function Fees({
           display: flex;
           justify-content: space-between;
           align-items: center;
-          padding: 12px;
-          background: #f1f5f9;
-          border-radius: var(--radius-sm);
+          padding: 12px 14px;
+          background: #f0fdf4;
+          border: 1px solid rgba(55, 147, 48, 0.28);
+          border-left: 3.5px solid #379330;
+          border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
           font-weight: 700;
           font-size: 1.05rem;
-          color: #047857;
+          color: #052B76;
           margin-bottom: 24px;
         }
         .receipt-signatures-grid {
@@ -1968,8 +1957,8 @@ export default function Fees({
           color: #64748b;
         }
         .stamp-box {
-          border: 2px solid #059669;
-          color: #059669;
+          border: 2px solid #379330;
+          color: #379330;
           padding: 3px 8px;
           border-radius: 4px;
           font-size: 0.675rem;

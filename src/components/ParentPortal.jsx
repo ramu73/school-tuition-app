@@ -35,6 +35,7 @@ import html2canvas from 'html2canvas';
 import { calculateStudentGoalProgress, getLocalDateStr } from '../lib/storage';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import HayagrivaLogo from './HayagrivaLogo';
+import InstitutionalCardHeader from './InstitutionalCardHeader';
 
 export default function ParentPortal({ currentUser, data = {}, onLogout, isAdminPreview = false }) {
   const safeData = data || {};
@@ -1866,10 +1867,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
             </div>
 
             <div id="parent-scorecard-card" className="scorecard-paper">
-              <div className="scorecard-banner">
-                <h3 className="scorecard-inst">HAYAGRIVA TUTORIALS</h3>
-                <div className="scorecard-sub">Student Performance Assessment Report</div>
-              </div>
+              <InstitutionalCardHeader documentTitle="Academic Performance Scorecard" />
 
               <div className="scorecard-details">
                 <div><strong>Student Name:</strong> {activeScorecard.student.name}</div>
@@ -1879,14 +1877,23 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
               </div>
 
               <div className="scorecard-marks-highlight">
-                <div className="score-circle" style={activeScorecard.test.isAbsent || activeScorecard.test.marksObtained === 'AB' ? { background: '#D97706' } : {}}>
+                <div
+                  className="score-circle"
+                  style={
+                    activeScorecard.test.isAbsent || activeScorecard.test.marksObtained === 'AB'
+                      ? { background: '#D97706' }
+                      : Number(activeScorecard.test.marksObtained) >= activeScorecard.test.passingMarks
+                      ? { background: 'linear-gradient(135deg, #052B76 0%, #379330 100%)' }
+                      : { background: '#052B76' }
+                  }
+                >
                   <div className="score-num">{activeScorecard.test.isAbsent || activeScorecard.test.marksObtained === 'AB' ? 'AB' : activeScorecard.test.marksObtained}</div>
                   <div className="score-denom">/ {activeScorecard.test.totalMarks}</div>
                 </div>
                 <div className="score-summary">
-                  <div className="font-bold text-lg">{activeScorecard.test.examTitle}</div>
-                  <div className="text-xs text-muted">
-                    Subject: <strong>{activeScorecard.test.subject}</strong> • Date: {activeScorecard.test.date}
+                  <div className="font-bold text-lg" style={{ color: '#052B76' }}>{activeScorecard.test.examTitle}</div>
+                  <div className="text-xs text-muted" style={{ color: '#475569' }}>
+                    Subject: <strong style={{ color: '#052B76' }}>{activeScorecard.test.subject}</strong> • Date: {activeScorecard.test.date}
                   </div>
                   <div className="mt-2 flex items-center gap-2">
                     {activeScorecard.test.isAbsent || activeScorecard.test.marksObtained === 'AB' ? (
@@ -1895,10 +1902,23 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
                       </span>
                     ) : (
                       <>
-                        <span className="badge badge-success">
+                        <span
+                          className="badge"
+                          style={{
+                            background: 'rgba(5, 43, 118, 0.1)',
+                            color: '#052B76',
+                            borderColor: 'rgba(5, 43, 118, 0.25)',
+                            fontWeight: 700
+                          }}
+                        >
                           Score: {Math.round((Number(activeScorecard.test.marksObtained) / activeScorecard.test.totalMarks) * 100)}%
                         </span>
-                        <span className="text-xs font-bold text-slate-700">
+                        <span
+                          className="text-xs font-bold"
+                          style={{
+                            color: Number(activeScorecard.test.marksObtained) >= activeScorecard.test.passingMarks ? '#379330' : '#B45309'
+                          }}
+                        >
                           {Number(activeScorecard.test.marksObtained) >= activeScorecard.test.passingMarks ? 'Status: PASSED' : 'Status: Needs Revision'}
                         </span>
                       </>
@@ -1908,7 +1928,12 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
               </div>
 
               <div className="scorecard-teacher-remarks">
-                <strong>Faculty Remarks:</strong> {activeScorecard.test.remarks || 'Consistent effort shown in tests. Regular revision recommended.'}
+                <strong style={{ color: '#052B76' }}>Faculty Remarks:</strong> {activeScorecard.test.remarks || 'Consistent effort shown in tests. Regular revision recommended.'}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '10px', paddingTop: '8px', borderTop: '1px solid #e2e8f0', fontSize: '0.675rem', color: '#64748b' }}>
+                <span>Hayagriva Tutorials • Official Assessment Card</span>
+                <span>Parent Helpdesk: 📞 9848266892</span>
               </div>
             </div>
 
@@ -3318,28 +3343,32 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
           margin-bottom: 16px;
         }
         .scorecard-inst {
-          font-family: var(--font-heading);
+          font-family: 'Times New Roman', Georgia, serif, var(--font-heading);
           font-size: 1.25rem;
-          color: #1e1b4b;
+          color: #052B76;
           font-weight: 800;
         }
-        .scorecard-sub { font-size: 0.775rem; color: #475569; }
+        .scorecard-sub { font-size: 0.775rem; color: #379330; font-weight: 700; }
         .scorecard-details {
           display: grid;
           grid-template-columns: 1fr 1fr;
-          gap: 8px;
+          gap: 8px 14px;
           font-size: 0.8125rem;
-          margin-bottom: 20px;
+          margin-bottom: 16px;
           background: #f8fafc;
-          padding: 12px;
+          border: 1px solid #dbe4f0;
+          padding: 12px 14px;
           border-radius: var(--radius-sm);
+          color: #1e293b;
         }
+        .scorecard-details strong { color: #052B76; }
         .scorecard-marks-highlight {
           display: flex;
           align-items: center;
           gap: 20px;
           padding: 16px;
           background: #f1f5f9;
+          border: 1px solid #dbe4f0;
           border-radius: var(--radius-md);
           margin-bottom: 16px;
         }
@@ -3347,22 +3376,25 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
           width: 76px;
           height: 76px;
           border-radius: var(--radius-full);
-          background: #4f46e5;
+          background: #052B76;
           color: white;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
           flex-shrink: 0;
+          box-shadow: 0 4px 12px rgba(5, 43, 118, 0.28);
         }
         .score-num { font-size: 1.45rem; font-weight: 800; line-height: 1; }
-        .score-denom { font-size: 0.75rem; opacity: 0.8; }
+        .score-denom { font-size: 0.75rem; opacity: 0.85; }
         .scorecard-teacher-remarks {
-          padding: 12px;
-          background: #f8fafc;
-          border-left: 3px solid #4f46e5;
+          padding: 12px 14px;
+          background: #f0fdf4;
+          border: 1px solid rgba(55, 147, 48, 0.2);
+          border-left: 3.5px solid #379330;
           font-size: 0.8125rem;
-          color: #334155;
+          color: #1e293b;
+          border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
         }
 
         /* Fee Clearance Lock Notice */
