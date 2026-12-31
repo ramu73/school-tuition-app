@@ -32,7 +32,7 @@ import {
   Unlock
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
-import { calculateStudentGoalProgress, getLocalDateStr } from '../lib/storage';
+import { calculateStudentGoalProgress, getLocalDateStr, findStudentFeedback } from '../lib/storage';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import HayagrivaLogo from './HayagrivaLogo';
 import InstitutionalCardHeader from './InstitutionalCardHeader';
@@ -592,7 +592,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
   const scoreDiff = (latestPct !== null && prevPct !== null) ? (latestPct - prevPct) : null;
 
   // Tutor Feedback & Child Improvement Plan
-  const studentFeedback = tutorFeedback.find(f => f.studentId === currentStudent?.id) || null;
+  const studentFeedback = findStudentFeedback(tutorFeedback, currentStudent?.id, currentMonthLabel);
   const feedbackMonthInfo = parseYearMonthFromDateOrLabel(
     studentFeedback?.date || '',
     studentFeedback?.monthYear || currentMonthLabel

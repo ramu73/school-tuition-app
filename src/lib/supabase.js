@@ -737,31 +737,49 @@ export async function syncTuitionDataToSupabase(data) {
     // 7. Tutor Feedback & Child Improvement Plans
     if (data.tutorFeedback && data.tutorFeedback.length > 0) {
       try {
-        const validStudentIds = new Set((data.students || []).map(s => s.id));
+        const validStudentIds = new Set((data.students || []).map(s => Number(s.id)));
+        const usedFeedbackIds = new Set();
+        let nextFbId = data.tutorFeedback.reduce((m, item) => {
+          const n = Number(item?.id);
+          return !isNaN(n) && n < 2000000000 ? Math.max(m, n) : m;
+        }, 0) + 1;
+
         const feedbackRows = data.tutorFeedback
-          .filter(f => validStudentIds.has(f.studentId))
-          .map(f => ({
-            id: f.id,
-            student_id: f.studentId,
-            month_year: f.monthYear,
-            feedback_date: f.date || new Date().toISOString().split('T')[0],
-            strength: f.strength || 'Concepts',
-            improvement_area: f.improvementArea || 'Accuracy',
-            next_step: f.nextStep || 'Practice 5 problems',
-            academic_performance: f.academicPerformance || 'Good',
-            concept_understanding: f.conceptUnderstanding || 'Good',
-            homework_status: f.homeworkStatus || 'Mostly Completed',
-            class_participation: f.classParticipation || 'Active',
-            regularity: f.regularity || 'Regular',
-            monthly_progress: f.monthlyProgress || 'Improving',
-            focus_area: f.focusArea || 'Revision',
-            auto_message: f.autoMessage || '',
-            tutor_remark: f.tutorRemark || '',
-            goal: f.goal || null,
-            created_by: f.createdBy || 'Faculty'
-          }));
+          .filter(f => validStudentIds.has(Number(f.studentId)))
+          .map(f => {
+            let rowId = Number(f.id);
+            if (!rowId || isNaN(rowId) || usedFeedbackIds.has(rowId)) {
+              rowId = nextFbId++;
+            }
+            usedFeedbackIds.add(rowId);
+            return {
+              id: rowId,
+              student_id: Number(f.studentId),
+              month_year: f.monthYear,
+              feedback_date: f.date || new Date().toISOString().split('T')[0],
+              strength: f.strength || 'Concepts',
+              improvement_area: f.improvementArea || 'Accuracy',
+              next_step: f.nextStep || 'Practice 5 problems',
+              academic_performance: f.academicPerformance || 'Good',
+              concept_understanding: f.conceptUnderstanding || 'Good',
+              homework_status: f.homeworkStatus || 'Mostly Completed',
+              class_participation: f.classParticipation || 'Active',
+              regularity: f.regularity || 'Regular',
+              monthly_progress: f.monthlyProgress || 'Improving',
+              focus_area: f.focusArea || 'Revision',
+              auto_message: f.autoMessage || '',
+              tutor_remark: f.tutorRemark || '',
+              goal: f.goal || null,
+              created_by: f.createdBy || 'Faculty'
+            };
+          });
         if (feedbackRows.length > 0) {
-          await supabase.from('tutor_feedback').upsert(feedbackRows, { onConflict: 'id' });
+          const { error: fbUpsertErr } = await supabase
+            .from('tutor_feedback')
+            .upsert(feedbackRows, { onConflict: 'id' });
+          if (fbUpsertErr) {
+            console.warn('Could not sync tutor feedback to Supabase:', fbUpsertErr);
+          }
         }
       } catch (fbSyncErr) {
         console.warn('Could not sync tutor feedback to Supabase (table may not exist yet):', fbSyncErr);

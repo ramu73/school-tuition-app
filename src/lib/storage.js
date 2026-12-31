@@ -282,6 +282,68 @@ export function generateNextId(items = []) {
   return max + 1;
 }
 
+/**
+ * Find the most relevant tutor feedback record for a student,
+ * preferring the requested/current month, then newest by date/id.
+ */
+export function findStudentFeedback(tutorFeedbackList = [], studentId, preferredMonthYear = null) {
+  if (!studentId || !Array.isArray(tutorFeedbackList)) return null;
+  const sId = Number(studentId);
+  const matching = tutorFeedbackList.filter(f => Number(f.studentId) === sId);
+  if (matching.length === 0) return null;
+  if (preferredMonthYear) {
+    const target = preferredMonthYear.trim().toLowerCase();
+    const exactMonth = matching.find(f => (f.monthYear || '').trim().toLowerCase() === target);
+    if (exactMonth) return exactMonth;
+  }
+  return [...matching].sort((a, b) => {
+    const dateDiff = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dateDiff !== 0) return dateDiff;
+    return Number(b.id || 0) - Number(a.id || 0);
+  })[0];
+}
+
+/**
+ * Insert or update a student's monthly tutor feedback while guaranteeing
+ * unique numeric IDs (prevents duplicate-id upsert collisions in Supabase).
+ */
+export function upsertTutorFeedbackList(prevFeedbackList = [], newFb) {
+  const seenIds = new Set();
+  const normalized = (prevFeedbackList || []).map(item => ({ ...item }));
+
+  // Heal any legacy duplicate IDs (e.g. multiple items saved with id=1)
+  normalized.forEach(item => {
+    const numId = Number(item.id);
+    if (!numId || isNaN(numId) || seenIds.has(numId)) {
+      const freshId = generateNextId(normalized.filter(x => seenIds.has(Number(x.id))));
+      item.id = freshId;
+      seenIds.add(freshId);
+    } else {
+      seenIds.add(numId);
+    }
+  });
+
+  const targetStudentId = Number(newFb.studentId);
+  const targetMonth = (newFb.monthYear || '').trim().toLowerCase();
+  const existingIdx = normalized.findIndex(
+    f => Number(f.studentId) === targetStudentId && (f.monthYear || '').trim().toLowerCase() === targetMonth
+  );
+
+  if (existingIdx >= 0) {
+    normalized[existingIdx] = {
+      ...newFb,
+      id: normalized[existingIdx].id
+    };
+    return normalized;
+  }
+
+  const nextId = (!newFb.id || seenIds.has(Number(newFb.id)))
+    ? generateNextId(normalized)
+    : Number(newFb.id);
+
+  return [{ ...newFb, id: nextId }, ...normalized];
+}
+
 // Clean blank slate template (0 students, standard classes)
 export function getEmptyTuitionData() {
   return {

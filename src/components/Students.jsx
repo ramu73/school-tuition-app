@@ -22,7 +22,7 @@ import {
   Download,
   ExternalLink
 } from 'lucide-react';
-import { generateNextId, getLocalDateStr } from '../lib/storage';
+import { generateNextId, getLocalDateStr, findStudentFeedback, upsertTutorFeedbackList } from '../lib/storage';
 import { USER_ROLES } from '../lib/auth';
 import { logger, LOG_CATEGORIES } from '../lib/logger';
 import { computeFinancialSummary } from '../lib/feeCycle';
@@ -1333,8 +1333,8 @@ export default function Students({
       {feedbackStudent && (
         <TutorFeedbackModal
           student={feedbackStudent}
-          existingFeedback={(tutorFeedback || []).find(f => f.studentId === feedbackStudent.id)}
-          studentMarks={(marks || []).filter(m => m.studentId === feedbackStudent.id).map(m => {
+          existingFeedback={findStudentFeedback(tutorFeedback, feedbackStudent.id)}
+          studentMarks={(marks || []).filter(m => Number(m.studentId) === Number(feedbackStudent.id)).map(m => {
             const exam = (exams || []).find(e => e.id === m.examId);
             return {
               ...m,
@@ -1345,7 +1345,7 @@ export default function Students({
             };
           })}
           attendanceRate={(() => {
-            const stdAtt = (attendance || []).filter(a => a.studentId === feedbackStudent.id);
+            const stdAtt = (attendance || []).filter(a => Number(a.studentId) === Number(feedbackStudent.id));
             if (stdAtt.length === 0) return 92;
             const pres = stdAtt.filter(a => a.status === 'PRESENT').length;
             return Math.round((pres / stdAtt.length) * 100);
@@ -1353,17 +1353,10 @@ export default function Students({
           classes={classes}
           currentUser={currentUser}
           onSaveFeedback={(newFb) => {
-            const existingIdx = (tutorFeedback || []).findIndex(f => f.studentId === feedbackStudent.id && f.monthYear === newFb.monthYear);
-            let updatedFb = [...(tutorFeedback || [])];
-            if (existingIdx >= 0) {
-              updatedFb[existingIdx] = newFb;
-            } else {
-              updatedFb.push(newFb);
-            }
-            onSaveData({
-              ...data,
-              tutorFeedback: updatedFb
-            });
+            onSaveData((prevData) => ({
+              ...prevData,
+              tutorFeedback: upsertTutorFeedbackList(prevData?.tutorFeedback || [], newFb)
+            }));
             logger.action(currentUser, 'UPDATE_TUTOR_FEEDBACK', `Saved 3-tap monthly evaluation for ${feedbackStudent.name}`, { studentId: feedbackStudent.id, monthYear: newFb.monthYear });
           }}
           onClose={() => setFeedbackStudent(null)}

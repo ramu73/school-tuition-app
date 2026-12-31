@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { USER_ROLES } from '../lib/auth';
 import { logger } from '../lib/logger';
+import { findStudentFeedback, upsertTutorFeedbackList } from '../lib/storage';
 import TutorFeedbackModal from './TutorFeedbackModal';
 
 export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }) {
@@ -127,20 +128,10 @@ export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }
 
   const handleSaveStudentFeedback = (newFb) => {
     if (!feedbackStudent) return;
-    const existingIdx = tutorFeedback.findIndex(
-      f => Number(f.studentId) === Number(feedbackStudent.id) && f.monthYear === newFb.monthYear
-    );
-    const updatedFb = [...tutorFeedback];
-    if (existingIdx >= 0) {
-      updatedFb[existingIdx] = newFb;
-    } else {
-      updatedFb.unshift(newFb);
-    }
-
-    onSaveData({
-      ...data,
-      tutorFeedback: updatedFb
-    });
+    onSaveData((prevData) => ({
+      ...prevData,
+      tutorFeedback: upsertTutorFeedbackList(prevData?.tutorFeedback || [], newFb)
+    }));
 
     logger.action(
       currentUser,
@@ -373,7 +364,7 @@ export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }
       {feedbackStudent && (
         <TutorFeedbackModal
           student={feedbackStudent}
-          existingFeedback={tutorFeedback.find(f => Number(f.studentId) === Number(feedbackStudent.id)) || null}
+          existingFeedback={findStudentFeedback(tutorFeedback, feedbackStudent.id, currentMonthYear)}
           studentMarks={getStudentLatestMarks(feedbackStudent.id)}
           attendanceRate={getStudentAttendanceRate(feedbackStudent.id)}
           classes={classes}

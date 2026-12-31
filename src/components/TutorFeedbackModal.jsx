@@ -15,7 +15,7 @@ import {
   ChevronDown,
   ChevronUp
 } from 'lucide-react';
-import { generateParentFeedbackMessage, generateNextId } from '../lib/storage';
+import { generateParentFeedbackMessage } from '../lib/storage';
 
 export const STRENGTH_OPTIONS = [
   { id: 'Concepts', label: '🌟 Concepts', desc: 'Grasps theory and concepts quickly' },
@@ -144,8 +144,9 @@ export default function TutorFeedbackModal({
   }, [strength, improvementArea, nextStep, student.name, monthlyProgress, isManualEdit]);
 
   const handleSave = () => {
+    const sameMonthId = existingFeedback?.monthYear === currentMonthYear ? existingFeedback?.id : undefined;
     const feedbackObj = {
-      id: existingFeedback?.id || generateNextId(),
+      ...(sameMonthId ? { id: sameMonthId } : {}),
       studentId: student.id,
       monthYear: currentMonthYear,
       date: new Date().toISOString().split('T')[0],
