@@ -783,6 +783,41 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
         </div>
       </div>
 
+      {/* Top Holiday Alert Banner if Today is a Declared Tuition Holiday */}
+      {(() => {
+        const todayRec = studentAttendanceMap.get(todayStr);
+        const todayHolidayTitle = centerHolidayMap.get(todayStr) || ((todayRec && (todayRec.status === 'HOLIDAY' || todayRec.status === 'NO_CLASS')) ? (todayRec.remarks || 'Tuition Holiday') : null);
+        if (!todayHolidayTitle) return null;
+        return (
+          <div
+            className="glass-card mb-3"
+            style={{
+              padding: '12px 16px',
+              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(217, 119, 6, 0.08) 100%)',
+              border: '1px solid rgba(245, 158, 11, 0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap'
+            }}
+          >
+            <div className="flex items-center gap-2.5">
+              <span style={{ fontSize: '1.25rem', lineHeight: 1 }}>🌴</span>
+              <div>
+                <div className="text-sm font-bold" style={{ color: '#FDE68A' }}>
+                  Today is a Tuition Holiday — {todayHolidayTitle}
+                </div>
+                <div className="text-xs text-slate-300">
+                  No regular tuition classes are scheduled today ({todayStr}).
+                </div>
+              </div>
+            </div>
+            <span className="badge badge-warning font-mono text-xs">No Class Today</span>
+          </div>
+        );
+      })()}
+
       {/* Student Profile Identity Card */}
       <div className="student-hero-card glass-card">
         <div className="student-profile-main">

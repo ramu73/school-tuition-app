@@ -1021,7 +1021,7 @@ END $$;`;
               <strong>Staff Roles & Student Privacy:</strong>
               <div className="text-xs text-muted mt-1 leading-relaxed">
                 • <strong>Admin</strong> has full access to financial data, fees, admissions, and student records.<br />
-                • <strong>Teachers</strong> can only take attendance, view batch schedules, and enter test marks. <em>All student personal details (parent phone numbers, addresses, fee records) are strictly hidden from teachers.</em>
+                • <strong>Teachers</strong> can only take attendance, submit monthly feedback, and enter test marks for their assigned batch(es). <em>All student personal details (parent names, phone numbers, schools, addresses, fee records) are strictly hidden from teachers.</em>
               </div>
             </div>
 

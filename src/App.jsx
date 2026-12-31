@@ -273,8 +273,8 @@ export default function App() {
           setFeeCollectModalOpen(false);
         } else if (settingsModalOpen) {
           setSettingsModalOpen(false);
-        } else if (activeTab !== 'dashboard' && currentUser?.role !== USER_ROLES.PARENT) {
-          setActiveTab('dashboard');
+        } else if (activeTab !== getDefaultTabForRole(currentUser?.role) && currentUser?.role !== USER_ROLES.PARENT) {
+          setActiveTab(getDefaultTabForRole(currentUser?.role));
         } else {
           clearAuthSession();
           CapApp.exitApp();
@@ -291,7 +291,7 @@ export default function App() {
   useEffect(() => {
     if (currentUser) {
       if (!canAccessTab(currentUser, activeTab)) {
-        setActiveTab(currentUser.role === USER_ROLES.PARENT ? 'parent-portal' : 'dashboard');
+        setActiveTab(getDefaultTabForRole(currentUser.role));
       }
     }
   }, [currentUser, activeTab]);
