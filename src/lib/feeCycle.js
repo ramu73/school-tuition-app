@@ -12,7 +12,9 @@ export function calculateStudentFeeCycle(
   feeRecord = null, 
   referenceDate = new Date(), 
   lastPaymentDate = null,
-  receiptsAmountForMonth = 0
+  receiptsAmountForMonth = 0,
+  prevFeeRecord = null,
+  prevReceiptsPaid = 0
 ) {
   const joiningDateStr = (student.admissionDate || student.admission_date || student.joiningDate || '2026-01-01').split('T')[0];
   const [jYear, jMonth, jDay] = joiningDateStr.split('-').map(Number);
@@ -49,10 +51,17 @@ export function calculateStudentFeeCycle(
     return new Date(pY, (pM || 1) - 1, pD || 1);
   })() : null;
 
-  // Determine if previous cycle was paid:
+  // Determine if previous cycle was paid (check joining date, payment date, previous month receipts, or previous month fee record):
   const prevCyclePaid = (() => {
     if (joiningDate.getTime() > cyclePrevMonth.getTime()) return true;
     if (payDate && payDate.getTime() >= cyclePrevMonth.getTime()) return true;
+    if (Number(prevReceiptsPaid || 0) > 0) return true;
+    if (prevFeeRecord) {
+      const pPaid = Number(prevFeeRecord.amountPaid || prevFeeRecord.amount_paid || 0);
+      const pDue = Number(prevFeeRecord.amountDue || prevFeeRecord.amount_due || monthlyFee || 0);
+      const pBal = prevFeeRecord.balance !== undefined ? Number(prevFeeRecord.balance) : Math.max(pDue - pPaid, 0);
+      if (pBal <= 0 && (pPaid > 0 || String(prevFeeRecord.status || '').toUpperCase() === 'PAID')) return true;
+    }
     if (feeRecord && Number(feeRecord.balance) === 0 && Number(feeRecord.amountPaid || feeRecord.amount_paid || 0) > 0) return true;
     return false;
   })();
@@ -141,6 +150,8 @@ export function calculateStudentFeeCycle(
     amountDue,
     amountPaid,
     balance,
+    balanceDueNow: (cycleStatus === 'UPCOMING' || cycleStatus === 'PAID') ? 0 : balance,
+    isDueNow: cycleStatus === 'DUE_TODAY' || cycleStatus === 'DUE' || cycleStatus === 'OVERDUE',
     cycleStatus,
     daysDiff, // negative if overdue/due passed, 0 if today, positive if upcoming
     isPaid,
@@ -163,6 +174,10 @@ export function computeFinancialSummary(
   const currentMonth = referenceDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
   const refYear = referenceDate.getFullYear();
   const refMonth = referenceDate.getMonth();
+  const prevMonthDate = new Date(refYear, refMonth - 1, 1);
+  const prevMonthName = prevMonthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const prevYear = prevMonthDate.getFullYear();
+  const prevMonthIdx = prevMonthDate.getMonth();
 
   // 1. All-time collected across all receipts and verified fee payments
   const allTimeReceipts = (receipts || []).reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
@@ -185,33 +200,63 @@ export function computeFinancialSummary(
       if (r.monthYear === currentMonth || r.month_year === currentMonth) return true;
       const dateStr = r.date || r.payment_date;
       if (dateStr) {
+        const clean = String(dateStr).split('T')[0];
+        const parts = clean.split('-').map(Number);
+        if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+          return parts[0] === refYear && (parts[1] - 1) === refMonth;
+        }
         const d = new Date(dateStr);
-        return d.getFullYear() === refYear && d.getMonth() === refMonth;
+        return !isNaN(d.getTime()) && d.getFullYear() === refYear && d.getMonth() === refMonth;
       }
       return false;
     });
 
     const receiptsAmountForMonth = sReceipts.reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
 
-    // Student fee record in current month
+    // Student receipts in previous month (to verify active joining-date cycles across month rollover)
+    const prevReceiptsPaid = (receipts || []).filter(r => {
+      const rStudentId = Number(r.studentId || r.student_id);
+      if (rStudentId !== sId) return false;
+      if (r.monthYear === prevMonthName || r.month_year === prevMonthName) return true;
+      const dateStr = r.date || r.payment_date;
+      if (dateStr) {
+        const clean = String(dateStr).split('T')[0];
+        const parts = clean.split('-').map(Number);
+        if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+          return parts[0] === prevYear && (parts[1] - 1) === prevMonthIdx;
+        }
+        const d = new Date(dateStr);
+        return !isNaN(d.getTime()) && d.getFullYear() === prevYear && d.getMonth() === prevMonthIdx;
+      }
+      return false;
+    }).reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
+
+    // Student fee record in current month & previous month
     const feeRecord = (fees || []).find(f => {
       const fStudentId = Number(f.studentId || f.student_id);
       const fMonth = f.monthYear || f.month_year;
       return fStudentId === sId && fMonth === currentMonth;
+    });
+    const prevFeeRecord = (fees || []).find(f => {
+      const fStudentId = Number(f.studentId || f.student_id);
+      const fMonth = f.monthYear || f.month_year;
+      return fStudentId === sId && fMonth === prevMonthName;
     });
 
     // Last payment date (from all receipts or fee record)
     const allStudentReceipts = (receipts || [])
       .filter(r => Number(r.studentId || r.student_id) === sId && (r.date || r.payment_date))
       .sort((a, b) => new Date(b.date || b.payment_date) - new Date(a.date || a.payment_date));
-    const lastPaymentDate = allStudentReceipts[0]?.date || allStudentReceipts[0]?.payment_date || feeRecord?.lastPaymentDate || feeRecord?.last_payment_date || null;
+    const lastPaymentDate = allStudentReceipts[0]?.date || allStudentReceipts[0]?.payment_date || feeRecord?.lastPaymentDate || feeRecord?.last_payment_date || prevFeeRecord?.lastPaymentDate || prevFeeRecord?.last_payment_date || null;
 
     const cycleInfo = calculateStudentFeeCycle(
       student, 
       feeRecord, 
       referenceDate, 
       lastPaymentDate, 
-      receiptsAmountForMonth
+      receiptsAmountForMonth,
+      prevFeeRecord,
+      prevReceiptsPaid
     );
 
     monthlyCollected += cycleInfo.amountPaid;

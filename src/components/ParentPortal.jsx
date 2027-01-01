@@ -422,8 +422,10 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     : null;
   const currentStudentCycle = studentFinancialSummary?.studentFeeCycles?.[0] || null;
   const totalDue = currentStudentCycle?.balance ?? 0;
-  const studentFees = fees.filter(f => f.studentId === currentStudent?.id);
-  const studentReceipts = receipts.filter(r => r.studentId === currentStudent?.id);
+  const isCycleUpcoming = Boolean(currentStudentCycle && !currentStudentCycle.isInactive && currentStudentCycle.cycleStatus === 'UPCOMING');
+  const dueNowAmount = isCycleUpcoming ? 0 : totalDue;
+  const studentFees = fees.filter(f => Number(f.studentId || f.student_id) === Number(currentStudent?.id));
+  const studentReceipts = receipts.filter(r => Number(r.studentId || r.student_id) === Number(currentStudent?.id));
 
   const nowRefDate = new Date();
   const currentYearMonth = `${nowRefDate.getFullYear()}-${String(nowRefDate.getMonth() + 1).padStart(2, '0')}`;
@@ -449,7 +451,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     return { yearMonth: 'OTHER', monthLabel: monthYearLabel || 'Other Tests' };
   };
 
-  // Determine if tuition fees for a given month ('YYYY-MM' / 'Month YYYY') are fully paid
+  // Determine if tuition fees for a given month ('YYYY-MM' / 'Month YYYY') are cleared or not yet due
   const isFeePaidForMonth = (yearMonth, monthLabel = '') => {
     if (!currentStudent) return true;
     const sId = Number(currentStudent.id);
@@ -462,6 +464,9 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
       yearMonth === 'OTHER'
     ) {
       if (currentStudentCycle) {
+        if (currentStudentCycle.cycleStatus === 'PAID' || currentStudentCycle.cycleStatus === 'UPCOMING') {
+          return true;
+        }
         return Number(currentStudentCycle.balance || 0) <= 0;
       }
     }
@@ -494,8 +499,8 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
       return receiptsPaid >= monthlyFee || (monthlyFee <= 0 && receiptsPaid > 0);
     }
 
-    // No receipt or fee record for this historical month: lock if current month fees are pending
-    if (monthlyFee > 0 && totalDue > 0) {
+    // No receipt or fee record for this historical month: only lock if current dues are actually due/overdue now
+    if (monthlyFee > 0 && dueNowAmount > 0) {
       return false;
     }
     return true;
@@ -598,7 +603,11 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     studentFeedback?.monthYear || currentMonthLabel
   );
   const feedbackMonthLabel = studentFeedback?.monthYear || feedbackMonthInfo.monthLabel || currentMonthLabel;
-  const isFeedbackLocked = !effectiveAdminBypass && !isFeePaidForMonth(feedbackMonthInfo.yearMonth, feedbackMonthLabel);
+  const isFeedbackLocked = Boolean(
+    studentFeedback &&
+    !effectiveAdminBypass &&
+    !isFeePaidForMonth(feedbackMonthInfo.yearMonth, feedbackMonthLabel)
+  );
 
   // Goal comparison status
   const evaluatedGoal = (!isFeedbackLocked && studentFeedback?.goal)
@@ -768,8 +777,14 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
             className="top-banner-btn"
             onClick={() => setFeeModalOpen(true)}
           >
-            <IndianRupee size={16} className={totalDue > 0 ? 'text-rose' : 'text-emerald'} />
-            <span>Fees {totalDue > 0 ? `(₹${totalDue} Due)` : '(Cleared)'}</span>
+            <IndianRupee size={16} className={dueNowAmount > 0 ? 'text-rose' : 'text-emerald'} />
+            <span>
+              Fees {dueNowAmount > 0
+                ? `(₹${dueNowAmount} Due)`
+                : isCycleUpcoming
+                ? `(Next: ${currentStudentCycle.formattedDueDate})`
+                : '(Cleared)'}
+            </span>
           </button>
 
           <button 
@@ -2019,22 +2034,24 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
             </div>
 
             <div className="p-3">
-              <div className="flex items-center justify-between p-3 rounded-lg mb-3" style={{ background: totalDue > 0 ? 'rgba(244, 63, 94, 0.12)' : 'rgba(16, 185, 129, 0.12)', border: '1px solid var(--border-subtle)' }}>
+              <div className="flex items-center justify-between p-3 rounded-lg mb-3" style={{ background: dueNowAmount > 0 ? 'rgba(244, 63, 94, 0.12)' : 'rgba(16, 185, 129, 0.12)', border: '1px solid var(--border-subtle)' }}>
                 <div>
                   <div className="text-3xs text-muted uppercase font-bold">Current Balance Due</div>
-                  <div className={`text-xl font-extrabold ${totalDue > 0 ? 'text-rose' : 'text-emerald'}`}>
-                    ₹{totalDue.toLocaleString('en-IN')}
+                  <div className={`text-xl font-extrabold ${dueNowAmount > 0 ? 'text-rose' : 'text-emerald'}`}>
+                    ₹{dueNowAmount.toLocaleString('en-IN')}
                   </div>
                   {currentStudentCycle && (
                     <div className="text-3xs text-muted mt-0.5">
-                      {totalDue > 0 
+                      {dueNowAmount > 0 
                         ? `Tuition fee due on ${currentStudentCycle.formattedDueDate}` 
+                        : isCycleUpcoming
+                        ? `Active cycle cleared • Next ₹${totalDue.toLocaleString('en-IN')} due on ${currentStudentCycle.formattedDueDate}`
                         : `Tuition fee cleared for ${currentStudentCycle.monthYearLabel}`}
                     </div>
                   )}
                 </div>
-                <span className={`badge ${totalDue > 0 ? (currentStudentCycle?.cycleStatus === 'OVERDUE' ? 'badge-danger' : 'badge-warning') : 'badge-success'}`}>
-                  {totalDue > 0 ? (currentStudentCycle?.cycleStatus === 'OVERDUE' ? 'Overdue' : 'Due for Payment') : 'Full Paid ✓'}
+                <span className={`badge ${dueNowAmount > 0 ? (currentStudentCycle?.cycleStatus === 'OVERDUE' ? 'badge-danger' : 'badge-warning') : 'badge-success'}`}>
+                  {dueNowAmount > 0 ? (currentStudentCycle?.cycleStatus === 'OVERDUE' ? 'Overdue' : 'Due for Payment') : isCycleUpcoming ? 'Active Cycle Paid ✓' : 'Full Paid ✓'}
                 </span>
               </div>
 

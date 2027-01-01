@@ -248,6 +248,21 @@ export async function fetchTuitionDataFromSupabase() {
 
     const receipts = (receiptsRes.data || []).map(r => {
       const student = students.find(s => s.id === r.student_id);
+      const rawDate = r.payment_date || r.date || (r.created_at ? String(r.created_at).split('T')[0] : null);
+      let derivedMonthYear = '';
+      if (rawDate) {
+        const clean = String(rawDate).split('T')[0];
+        const parts = clean.split('-').map(Number);
+        if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {
+          const d = new Date(parts[0], parts[1] - 1, parts[2]);
+          derivedMonthYear = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        } else {
+          const d = new Date(rawDate);
+          if (!isNaN(d.getTime())) {
+            derivedMonthYear = d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+          }
+        }
+      }
       return {
         id: r.id,
         receiptNo: r.receipt_no,
@@ -256,11 +271,8 @@ export async function fetchTuitionDataFromSupabase() {
         studentName: student?.name || 'Student',
         classCode: student?.classCode || 'CLASS_10',
         amount: Number(r.amount_paid),
-        monthYear: r.payment_date ? (() => {
-          const d = new Date(r.payment_date);
-          return !isNaN(d.getTime()) ? d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : '';
-        })() : '',
-        date: r.payment_date,
+        monthYear: derivedMonthYear,
+        date: rawDate,
         mode: r.payment_mode,
         transactionRef: r.transaction_ref || '',
         notes: r.notes || ''

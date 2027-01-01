@@ -535,10 +535,12 @@ export default function Fees({
 
     const amountDue = isInactiveStudent ? (feeRecord ? Number(feeRecord.amountDue || 0) : 0) : (cycle?.amountDue || Number(student.monthlyFee || 2000));
     const amountPaid = cycle?.amountPaid || 0;
-    const balance = cycle?.balance !== undefined ? cycle.balance : amountDue;
+    const rawBalance = cycle?.balance !== undefined ? cycle.balance : amountDue;
+    const isUpcomingCycle = !isInactiveStudent && cycle?.cycleStatus === 'UPCOMING' && amountPaid === 0;
+    const balance = isUpcomingCycle ? 0 : rawBalance;
     const status = isInactiveStudent 
-      ? (balance > 0 ? 'OVERDUE' : 'INACTIVE')
-      : (balance === 0 && amountPaid > 0 ? 'PAID' : (amountPaid > 0 ? 'PARTIAL' : 'PENDING'));
+      ? (rawBalance > 0 ? 'OVERDUE' : 'INACTIVE')
+      : (rawBalance === 0 && amountPaid > 0 ? 'PAID' : (isUpcomingCycle ? 'UPCOMING' : (amountPaid > 0 ? 'PARTIAL' : 'PENDING')));
 
     return {
       id: feeRecord?.id || `cur-${sId}`,
@@ -548,6 +550,8 @@ export default function Fees({
       amountDue,
       amountPaid,
       balance,
+      nextDueAmount: isUpcomingCycle ? rawBalance : 0,
+      formattedDueDate: cycle?.formattedDueDate || '',
       status,
       isInactive: isInactiveStudent,
       inactiveReason: student.inactiveReason || 'Temporary Break',
@@ -854,7 +858,12 @@ export default function Fees({
                           <span className="font-semibold text-xs">{item.formattedDueDate}</span>
                         </td>
                         <td>
-                          {item.balance > 0 ? (
+                          {item.cycleStatus === 'UPCOMING' && !item.isInactive ? (
+                            <div>
+                              <span className="text-emerald font-semibold text-xs">₹0 Due Now</span>
+                              <div className="text-3xs text-muted">Next: ₹{item.balance.toLocaleString('en-IN')} ({item.formattedDueDate})</div>
+                            </div>
+                          ) : item.balance > 0 ? (
                             <span className="text-rose font-bold">₹{item.balance.toLocaleString('en-IN')}</span>
                           ) : (
                             <span className="text-emerald font-semibold text-xs">Nil (Cleared)</span>
@@ -890,7 +899,7 @@ export default function Fees({
                           )}
                         </td>
                         <td style={{ textAlign: 'center' }}>
-                          {item.balance > 0 ? (
+                          {(item.isDueNow || (item.isInactive && item.balance > 0) || (item.cycleStatus === 'UPCOMING' && item.daysDiff <= 5)) && item.balance > 0 ? (
                             <div className="action-buttons-flex">
                               <a 
                                 href={whatsappUrl} 
@@ -1078,7 +1087,12 @@ export default function Fees({
                         <td className="font-semibold">₹{fee.amountDue}</td>
                         <td className="text-emerald font-semibold">₹{fee.amountPaid}</td>
                         <td>
-                          {fee.balance > 0 ? (
+                          {fee.status === 'UPCOMING' ? (
+                            <div>
+                              <span className="text-emerald font-semibold text-xs">₹0 Due Now</span>
+                              <div className="text-3xs text-muted">Next: ₹{fee.nextDueAmount || fee.amountDue} ({fee.formattedDueDate})</div>
+                            </div>
+                          ) : fee.balance > 0 ? (
                             <span className="text-rose font-bold">₹{fee.balance}</span>
                           ) : (
                             <span className="text-muted text-xs">Nil (Cleared)</span>
@@ -1086,8 +1100,11 @@ export default function Fees({
                         </td>
                         <td>
                           {fee.status === 'PAID' && <span className="badge badge-success">Paid</span>}
+                          {fee.status === 'UPCOMING' && <span className="badge badge-class">Active Cycle • Due {fee.formattedDueDate}</span>}
                           {fee.status === 'PARTIAL' && <span className="badge badge-warning">Partial</span>}
                           {fee.status === 'PENDING' && <span className="badge badge-danger">Unpaid</span>}
+                          {fee.status === 'OVERDUE' && <span className="badge badge-danger">Overdue</span>}
+                          {fee.status === 'INACTIVE' && <span className="badge badge-warning">Inactive</span>}
                         </td>
                         <td>
                           {receipt ? (
@@ -1105,18 +1122,18 @@ export default function Fees({
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <div className="action-buttons-flex" style={{ justifyContent: 'center' }}>
-                            {fee.balance > 0 && (
+                            {(fee.balance > 0 || fee.status === 'UPCOMING') && (
                               <button 
-                                className="btn btn-sm btn-primary"
+                                className={`btn btn-sm ${fee.status === 'UPCOMING' ? 'btn-secondary' : 'btn-primary'}`}
                                 onClick={() => {
                                   handleStudentSelect(student?.id);
                                   setFeeCollectModalOpen(true);
                                 }}
                               >
-                                Collect
+                                {fee.status === 'UPCOMING' ? 'Pre-Pay' : 'Collect'}
                               </button>
                             )}
-                            {fee.balance <= 0 && (
+                            {fee.balance <= 0 && fee.status !== 'UPCOMING' && (
                               <span className="badge badge-success">
                                 <Check size={12} />
                                 <span>Cleared</span>
