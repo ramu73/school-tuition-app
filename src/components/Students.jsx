@@ -45,7 +45,7 @@ export default function Students({
   const [selectedStudent, setSelectedStudent] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
   const [feedbackStudent, setFeedbackStudent] = useState(null);
-  const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL', 'ACTIVE', 'INACTIVE'
+  const [statusFilter, setStatusFilter] = useState('ACTIVE'); // 'ACTIVE', 'INACTIVE', 'ALL'
   const [deactivateModalStudent, setDeactivateModalStudent] = useState(null);
   const [deactivateReason, setDeactivateReason] = useState('Taking 2 months break / Temporary break');
   const [deleteConfirmStudent, setDeleteConfirmStudent] = useState(null);
@@ -472,6 +472,10 @@ export default function Students({
     }
 
     return true;
+  }).sort((a, b) => {
+    const aInact = a.status === 'INACTIVE' ? 1 : 0;
+    const bInact = b.status === 'INACTIVE' ? 1 : 0;
+    return aInact - bInact;
   });
 
   // Export currently filtered student list as Excel-compatible UTF-8 CSV
@@ -578,12 +582,6 @@ export default function Students({
         <div className="status-filter-row mb-3 flex items-center justify-between gap-2 border-b pb-2.5" style={{ borderColor: 'rgba(255,255,255,0.08)' }}>
           <div className="flex items-center gap-1.5 flex-wrap">
             <button 
-              className={`pill-btn ${statusFilter === 'ALL' ? 'active' : ''}`}
-              onClick={() => setStatusFilter('ALL')}
-            >
-              All Students ({students.length})
-            </button>
-            <button 
               className={`pill-btn ${statusFilter === 'ACTIVE' ? 'active' : ''}`}
               onClick={() => setStatusFilter('ACTIVE')}
               style={statusFilter === 'ACTIVE' ? { borderColor: '#10B981', color: '#10B981' } : {}}
@@ -598,6 +596,12 @@ export default function Students({
             >
               <span className="inline-block w-2 h-2 rounded-full mr-1.5" style={{ background: '#F59E0B' }}></span>
               Inactive / Paused ({inactiveStudentsCount})
+            </button>
+            <button 
+              className={`pill-btn ${statusFilter === 'ALL' ? 'active' : ''}`}
+              onClick={() => setStatusFilter('ALL')}
+            >
+              All Students ({students.length})
             </button>
           </div>
           {inactiveStudentsCount > 0 && (
@@ -693,149 +697,188 @@ export default function Students({
                 </td>
               </tr>
             ) : (
-              filteredStudents.map((student) => {
+              filteredStudents.map((student, idx) => {
+                const isInactive = student.status === 'INACTIVE';
+                const prevStudent = idx > 0 ? filteredStudents[idx - 1] : null;
+                const showInactiveDivider =
+                  statusFilter === 'ALL' &&
+                  isInactive &&
+                  (!prevStudent || prevStudent.status !== 'INACTIVE');
+                const inactiveInListCount = showInactiveDivider
+                  ? filteredStudents.filter(s => s.status === 'INACTIVE').length
+                  : 0;
                 const assignedBatch = batches.find(b => b.id === student.batchId);
                 const className = classes.find(c => c.code === student.classCode)?.name || student.classCode;
                 const whatsappUrl = `https://wa.me/91${student.parentPhone}?text=Dear%20Sir%2FMam,%20this%20is%20from%20HAYAGRIVA%20TUTORIALS%20regarding%20${encodeURIComponent(student.name)}.`;
 
                 return (
-                  <tr key={student.id}>
-                    <td>
-                      <span className="font-mono text-xs text-muted">{student.admissionNo}</span>
-                    </td>
-                    <td>
-                      <div className="student-name-cell">
-                        <div className="avatar-circle">
-                          {student.name.charAt(0)}
+                  <React.Fragment key={student.id}>
+                    {showInactiveDivider && (
+                      <tr className="inactive-section-divider-row">
+                        <td colSpan="9">
+                          <div className="inactive-section-divider-bar">
+                            <span>⏸️ Paused / Inactive Students ({inactiveInListCount})</span>
+                            <span className="text-3xs font-normal text-muted">Preserved with ₹0 monthly billing</span>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    <tr className={isInactive ? 'row-student-inactive' : ''}>
+                      <td>
+                        <span className="font-mono text-xs text-muted">{student.admissionNo}</span>
+                      </td>
+                      <td>
+                        <div className="student-name-cell">
+                          <div className={`avatar-circle ${isInactive ? 'avatar-inactive' : ''}`}>
+                            {student.name.charAt(0)}
+                          </div>
+                          <div>
+                            <div className="student-name-text">{student.name}</div>
+                            <span className="text-xs text-muted">{student.gender}</span>
+                          </div>
                         </div>
-                        <div>
-                          <div className="student-name-text">{student.name}</div>
-                          <span className="text-xs text-muted">{student.gender}</span>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="badge badge-class">{className}</span>
-                    </td>
-                    <td>
-                      {assignedBatch ? (
-                        <div>
-                          <div className="text-xs font-semibold">{assignedBatch.name}</div>
-                          <div className="text-xs text-muted">{assignedBatch.timing}</div>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted">Unassigned</span>
-                      )}
-                    </td>
-                    <td>
-                      <div>
-                        <div className="text-xs font-semibold">{student.parentName}</div>
-                        <div className="contact-links-flex">
-                          <a href={`tel:${student.parentPhone}`} className="contact-icon-link" title="Call Parent">
-                            <Phone size={12} />
-                            <span>{student.parentPhone}</span>
-                          </a>
-                          <a href={whatsappUrl} target="_blank" rel="noreferrer" className="contact-icon-link whatsapp-link" title="WhatsApp Parent">
-                            <MessageSquare size={12} />
-                          </a>
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="text-xs text-secondary">{student.school || '—'}</span>
-                    </td>
-                    <td>
-                      <span className="text-emerald font-semibold text-xs">
-                        ₹{student.monthlyFee}/mo
-                      </span>
-                    </td>
-                    <td>
-                      {student.status === 'INACTIVE' ? (
-                        <span 
-                          className="badge badge-warning flex items-center gap-1"
-                          title={student.inactiveReason ? `Reason: ${student.inactiveReason}` : 'Inactive / On Leave'}
-                          style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#F59E0B', border: '1px solid rgba(245, 158, 11, 0.3)' }}
-                        >
-                          <Clock size={11} />
-                          <span>INACTIVE</span>
-                        </span>
-                      ) : (
-                        <span className="badge badge-success flex items-center gap-1">
-                          <CheckCircle size={11} />
-                          <span>ACTIVE</span>
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <div className="action-buttons-flex">
-                        {student.status === 'INACTIVE' ? (
-                          <button 
-                            className="btn-icon" 
-                            title="Reactivate Student (Resume enrollment & billing)"
-                            style={{ color: '#10B981', borderColor: 'rgba(16, 185, 129, 0.3)' }}
-                            onClick={() => {
-                              if (window.confirm(`Reactivate ${student.name} (${student.admissionNo}) as Active? Current month tuition fee will be billed.`)) {
-                                handleToggleStudentStatus(student, 'ACTIVE');
-                              }
-                            }}
-                          >
-                            <PlayCircle size={15} />
-                          </button>
+                      </td>
+                      <td>
+                        <span className="badge badge-class">{className}</span>
+                      </td>
+                      <td>
+                        {assignedBatch ? (
+                          <div>
+                            <div className="text-xs font-semibold">{assignedBatch.name}</div>
+                            <div className="text-xs text-muted">{assignedBatch.timing}</div>
+                          </div>
                         ) : (
+                          <span className="text-xs text-muted">{isInactive ? 'Paused' : 'Unassigned'}</span>
+                        )}
+                      </td>
+                      <td>
+                        <div>
+                          <div className="text-xs font-semibold">{student.parentName}</div>
+                          <div className="contact-links-flex">
+                            <a href={`tel:${student.parentPhone}`} className="contact-icon-link" title="Call Parent">
+                              <Phone size={12} />
+                              <span>{student.parentPhone}</span>
+                            </a>
+                            <a href={whatsappUrl} target="_blank" rel="noreferrer" className="contact-icon-link whatsapp-link" title="WhatsApp Parent">
+                              <MessageSquare size={12} />
+                            </a>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="text-xs text-secondary">{student.school || '—'}</span>
+                      </td>
+                      <td>
+                        {isInactive ? (
+                          <div title="No monthly fee billed while inactive">
+                            <span className="text-xs text-muted" style={{ textDecoration: 'line-through' }}>
+                              ₹{student.monthlyFee}/mo
+                            </span>
+                            <div className="text-3xs text-amber-400">Paused</div>
+                          </div>
+                        ) : (
+                          <span className="text-emerald font-semibold text-xs">
+                            ₹{student.monthlyFee}/mo
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        {isInactive ? (
+                          <div>
+                            <span 
+                              className="badge badge-warning flex items-center gap-1"
+                              title={student.inactiveReason ? `Reason: ${student.inactiveReason}` : 'Inactive / On Leave'}
+                              style={{ background: 'rgba(245, 158, 11, 0.14)', color: '#FBBF24', border: '1px solid rgba(245, 158, 11, 0.3)' }}
+                            >
+                              <Clock size={11} />
+                              <span>INACTIVE</span>
+                            </span>
+                            {student.inactiveReason && (
+                              <div className="text-3xs text-muted mt-0.5" style={{ maxWidth: '130px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={student.inactiveReason}>
+                                {student.inactiveReason}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="badge badge-success flex items-center gap-1">
+                            <CheckCircle size={11} />
+                            <span>ACTIVE</span>
+                          </span>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <div className="action-buttons-flex">
+                          {isInactive ? (
+                            <button 
+                              className="btn-icon" 
+                              title="Reactivate Student (Resume enrollment & billing)"
+                              style={{ color: '#10B981', borderColor: 'rgba(16, 185, 129, 0.35)' }}
+                              onClick={() => {
+                                if (window.confirm(`Reactivate ${student.name} (${student.admissionNo}) as Active? Current month tuition fee will be billed.`)) {
+                                  handleToggleStudentStatus(student, 'ACTIVE');
+                                }
+                              }}
+                            >
+                              <PlayCircle size={15} />
+                            </button>
+                          ) : (
+                            <button 
+                              className="btn-icon" 
+                              title="Pause / Mark Student Inactive (Preserves all records & skips fee for break)"
+                              style={{ color: '#F59E0B', borderColor: 'rgba(245, 158, 11, 0.3)' }}
+                              onClick={() => {
+                                setDeactivateModalStudent(student);
+                                setDeactivateReason('Taking 2 months break / Temporary break');
+                              }}
+                            >
+                              <PauseCircle size={15} />
+                            </button>
+                          )}
+                          {!isInactive && isAdmin && onPreviewParentPortal && (
+                            <button
+                              className="btn-icon"
+                              title={`Open Parent Portal for ${student.name}`}
+                              style={{ color: '#FBBF24', borderColor: 'rgba(251, 191, 36, 0.35)' }}
+                              onClick={() => onPreviewParentPortal(student)}
+                            >
+                              <ExternalLink size={15} />
+                            </button>
+                          )}
+                          {!isInactive && (
+                            <button 
+                              className="btn-icon" 
+                              title="3-Tap Monthly Feedback & Goal"
+                              style={{ color: '#F59E0B' }}
+                              onClick={() => setFeedbackStudent(student)}
+                            >
+                              <Sparkles size={15} />
+                            </button>
+                          )}
                           <button 
                             className="btn-icon" 
-                            title="Pause / Mark Student Inactive (Preserves all records & skips fee for break)"
-                            style={{ color: '#F59E0B', borderColor: 'rgba(245, 158, 11, 0.3)' }}
-                            onClick={() => {
-                              setDeactivateModalStudent(student);
-                              setDeactivateReason('Taking 2 months break / Temporary break');
-                            }}
+                            title="View Profile & Ledger"
+                            onClick={() => setSelectedStudent(student)}
                           >
-                            <PauseCircle size={15} />
+                            <Eye size={15} />
                           </button>
-                        )}
-                        {isAdmin && onPreviewParentPortal && (
-                          <button
-                            className="btn-icon"
-                            title={`Open Parent Portal for ${student.name}`}
-                            style={{ color: '#FBBF24', borderColor: 'rgba(251, 191, 36, 0.35)' }}
-                            onClick={() => onPreviewParentPortal(student)}
+                          <button 
+                            className="btn-icon" 
+                            title="Edit Student"
+                            onClick={() => handleEditClick(student)}
                           >
-                            <ExternalLink size={15} />
+                            <Edit size={15} />
                           </button>
-                        )}
-                        <button 
-                          className="btn-icon" 
-                          title="3-Tap Monthly Feedback & Goal"
-                          style={{ color: '#F59E0B' }}
-                          onClick={() => setFeedbackStudent(student)}
-                        >
-                          <Sparkles size={15} />
-                        </button>
-                        <button 
-                          className="btn-icon" 
-                          title="View Profile & Ledger"
-                          onClick={() => setSelectedStudent(student)}
-                        >
-                          <Eye size={15} />
-                        </button>
-                        <button 
-                          className="btn-icon" 
-                          title="Edit Student"
-                          onClick={() => handleEditClick(student)}
-                        >
-                          <Edit size={15} />
-                        </button>
-                        <button 
-                          className="btn-icon btn-icon-danger" 
-                          title="Remove Student"
-                          onClick={() => handleDeleteStudent(student.id)}
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
+                          <button 
+                            className="btn-icon btn-icon-danger" 
+                            title="Remove Student"
+                            onClick={() => handleDeleteStudent(student.id)}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  </React.Fragment>
                 );
               })
             )}
@@ -1855,6 +1898,34 @@ export default function Students({
           0%, 100% { transform: translateX(0); }
           25% { transform: translateX(-4px); }
           75% { transform: translateX(4px); }
+        }
+        .row-student-inactive {
+          opacity: 0.65;
+          background: rgba(15, 23, 42, 0.35);
+          transition: opacity 0.15s ease;
+        }
+        .row-student-inactive:hover {
+          opacity: 0.92;
+        }
+        .avatar-circle.avatar-inactive {
+          background: rgba(100, 116, 139, 0.35) !important;
+          color: #94A3B8 !important;
+          border: 1px solid rgba(148, 163, 184, 0.3);
+        }
+        .inactive-section-divider-row td {
+          padding: 8px 14px !important;
+          background: rgba(245, 158, 11, 0.08);
+          border-top: 1px dashed rgba(245, 158, 11, 0.35);
+          border-bottom: 1px dashed rgba(245, 158, 11, 0.25);
+        }
+        .inactive-section-divider-bar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          font-size: 0.75rem;
+          font-weight: 700;
+          color: #FBBF24;
         }
       `}</style>
     </div>
