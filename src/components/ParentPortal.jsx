@@ -537,7 +537,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
       const passed = graded.filter(t => t.isPassed).length;
       const totalScoreSum = graded.reduce((sum, t) => sum + (t.percentage || 0), 0);
       const avgScore = graded.length > 0 ? Math.round(totalScoreSum / graded.length) : null;
-      const isFeePaid = isFeePaidForMonth(k, g.monthLabel);
+      const isFeePaid = dueNowAmount <= 0 && isFeePaidForMonth(k, g.monthLabel);
       return {
         ...g,
         totalCount: g.tests.length,
@@ -547,7 +547,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
         isFeePaid
       };
     });
-  }, [studentExamsList, currentStudent, fees, receipts, currentStudentCycle, totalDue]);
+  }, [studentExamsList, currentStudent, fees, receipts, currentStudentCycle, totalDue, dueNowAmount]);
 
   const availableExamMonths = useMemo(() => {
     return examsByMonth.map(g => ({
@@ -567,12 +567,13 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
   const unlockedExamTests = useMemo(() => {
     return studentExamsList.filter(test => {
       if (effectiveAdminBypass) return true;
+      if (dueNowAmount > 0) return false;
       const { yearMonth, monthLabel } = parseYearMonthFromDateOrLabel(test.date);
       return isFeePaidForMonth(yearMonth, monthLabel);
     });
-  }, [studentExamsList, effectiveAdminBypass, currentStudent, fees, receipts, currentStudentCycle, totalDue]);
+  }, [studentExamsList, effectiveAdminBypass, currentStudent, fees, receipts, currentStudentCycle, totalDue, dueNowAmount]);
 
-  const hasLockedExams = !effectiveAdminBypass && examsByMonth.some(g => !g.isFeePaid);
+  const hasLockedExams = !effectiveAdminBypass && (dueNowAmount > 0 || examsByMonth.some(g => !g.isFeePaid));
 
   const evaluatedMarks = unlockedExamTests.filter(m => m.hasValidScore);
   const testsCount = evaluatedMarks.length;
@@ -586,7 +587,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
   const isLatestTestLocked = Boolean(
     latestTest &&
     !effectiveAdminBypass &&
-    !isFeePaidForMonth(latestTestMonthInfo.yearMonth, latestTestMonthInfo.monthLabel)
+    (dueNowAmount > 0 || !isFeePaidForMonth(latestTestMonthInfo.yearMonth, latestTestMonthInfo.monthLabel))
   );
   const latestPct = (!isLatestTestLocked && latestTest?.hasValidScore) ? latestTest.percentage : null;
   const prevTest = studentExamsList.length >= 2 ? studentExamsList[1] : null;
@@ -594,7 +595,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
   const isPrevTestLocked = Boolean(
     prevTest &&
     !effectiveAdminBypass &&
-    !isFeePaidForMonth(prevTestMonthInfo.yearMonth, prevTestMonthInfo.monthLabel)
+    (dueNowAmount > 0 || !isFeePaidForMonth(prevTestMonthInfo.yearMonth, prevTestMonthInfo.monthLabel))
   );
   const prevPct = (!isPrevTestLocked && prevTest?.hasValidScore) ? prevTest.percentage : null;
   const scoreDiff = (latestPct !== null && prevPct !== null) ? (latestPct - prevPct) : null;
@@ -912,7 +913,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
                     🔒 Fee Pending
                   </div>
                   <div className="overview-kpi-note text-3xs mt-1">
-                    Clear {latestTestMonthInfo?.monthLabel || 'monthly'} fee to view
+                    Clear {(dueNowAmount > 0 && currentStudentCycle?.monthYearLabel) ? currentStudentCycle.monthYearLabel : (latestTestMonthInfo?.monthLabel || 'monthly')} fee to view
                   </div>
                 </>
               ) : (
@@ -1342,11 +1343,16 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
                   {/* Test Items for this Month (or Fee Lock Notice) */}
                   {isGroupLocked ? (
                     <div style={{ padding: '12px' }}>
-                      {renderFeeLockNotice({
-                        title: `Exam Results Locked for ${group.monthLabel}`,
-                        targetMonthLabel: group.monthLabel,
-                        description: `Test marks, percentages, faculty remarks, and downloadable scorecards for ${group.monthLabel} (${group.totalCount} ${group.totalCount === 1 ? 'test' : 'tests'}) will be unlocked automatically once tuition fees for ${group.monthLabel} are paid.`
-                      })}
+                      {(() => {
+                        const dueMonthDisplay = (dueNowAmount > 0 && currentStudentCycle?.monthYearLabel)
+                          ? currentStudentCycle.monthYearLabel
+                          : group.monthLabel;
+                        return renderFeeLockNotice({
+                          title: `Exam Results Locked for ${group.monthLabel}`,
+                          targetMonthLabel: dueMonthDisplay,
+                          description: `Test marks, percentages, faculty remarks, and downloadable scorecards for ${group.monthLabel} (${group.totalCount} ${group.totalCount === 1 ? 'test' : 'tests'}) will be unlocked automatically once pending tuition fees for ${dueMonthDisplay} are paid.`
+                        });
+                      })()}
                     </div>
                   ) : (
                   <div className="tests-list">
