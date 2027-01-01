@@ -55,12 +55,24 @@ export function calculateStudentFeeCycle(
   const prevCyclePaid = (() => {
     if (joiningDate.getTime() > cyclePrevMonth.getTime()) return true;
     if (payDate && payDate.getTime() >= cyclePrevMonth.getTime()) return true;
-    if (Number(prevReceiptsPaid || 0) > 0) return true;
-    if (prevFeeRecord) {
-      const pPaid = Number(prevFeeRecord.amountPaid || prevFeeRecord.amount_paid || 0);
-      const pDue = Number(prevFeeRecord.amountDue || prevFeeRecord.amount_due || monthlyFee || 0);
-      const pBal = prevFeeRecord.balance !== undefined ? Number(prevFeeRecord.balance) : Math.max(pDue - pPaid, 0);
-      if (pBal <= 0 && (pPaid > 0 || String(prevFeeRecord.status || '').toUpperCase() === 'PAID')) return true;
+
+    // If the recorded payment in the previous calendar month occurred strictly BEFORE cyclePrevMonth
+    // (e.g. cycle day is 30th and payment was on 21st Dec for the prior Nov 30 cycle),
+    // it does NOT mark the 30th Dec cycle as paid.
+    const paidBeforePrevCycle = Boolean(
+      payDate &&
+      payDate.getFullYear() === cyclePrevMonth.getFullYear() &&
+      payDate.getMonth() === cyclePrevMonth.getMonth() &&
+      payDate.getTime() < cyclePrevMonth.getTime()
+    );
+    if (!paidBeforePrevCycle) {
+      if (Number(prevReceiptsPaid || 0) > 0) return true;
+      if (prevFeeRecord) {
+        const pPaid = Number(prevFeeRecord.amountPaid || prevFeeRecord.amount_paid || 0);
+        const pDue = Number(prevFeeRecord.amountDue || prevFeeRecord.amount_due || monthlyFee || 0);
+        const pBal = prevFeeRecord.balance !== undefined ? Number(prevFeeRecord.balance) : Math.max(pDue - pPaid, 0);
+        if (pBal <= 0 && (pPaid > 0 || String(prevFeeRecord.status || '').toUpperCase() === 'PAID')) return true;
+      }
     }
     if (feeRecord && Number(feeRecord.balance) === 0 && Number(feeRecord.amountPaid || feeRecord.amount_paid || 0) > 0) return true;
     return false;

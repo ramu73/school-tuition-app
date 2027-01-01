@@ -451,6 +451,15 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     const normalizedLabel = (monthLabel || '').trim().toLowerCase();
 
     if (
+      dueNowAmount > 0 &&
+      currentStudentCycle &&
+      normalizedLabel &&
+      normalizedLabel === String(currentStudentCycle.monthYearLabel || '').trim().toLowerCase()
+    ) {
+      return false;
+    }
+
+    if (
       yearMonth === currentYearMonth ||
       (normalizedLabel && normalizedLabel === currentMonthLabel.toLowerCase()) ||
       yearMonth === 'OTHER'
@@ -594,11 +603,13 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     studentFeedback?.date || '',
     studentFeedback?.monthYear || currentMonthLabel
   );
-  const feedbackMonthLabel = studentFeedback?.monthYear || feedbackMonthInfo.monthLabel || currentMonthLabel;
+  const feedbackMonthLabel = studentFeedback?.monthYear || (dueNowAmount > 0 ? currentStudentCycle?.monthYearLabel : null) || feedbackMonthInfo.monthLabel || currentMonthLabel;
   const isFeedbackLocked = Boolean(
-    studentFeedback &&
     !effectiveAdminBypass &&
-    !isFeePaidForMonth(feedbackMonthInfo.yearMonth, feedbackMonthLabel)
+    (
+      dueNowAmount > 0 ||
+      (studentFeedback && !isFeePaidForMonth(feedbackMonthInfo.yearMonth, feedbackMonthLabel))
+    )
   );
 
   // Goal comparison status
