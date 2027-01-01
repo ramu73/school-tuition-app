@@ -192,8 +192,7 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     return buildCenterHolidaysMap(attendance, announcements);
   }, [attendance, announcements]);
 
-  // Selected Month Attendance Calculations
-  // In Hayagriva Tutorials, classes run Mon–Sat and students are PRESENT by default unless marked ABSENT
+  // Selected Month Attendance Calculations (strictly based on recorded attendance, never assuming unmarked days are Present)
   const {
     monthPresentCount,
     monthAbsentCount,
@@ -201,7 +200,8 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     monthPercentage,
     monthAbsenceList
   } = useMemo(() => {
-    let classDays = 0;
+    let markedDays = 0;
+    let presCount = 0;
     let absCount = 0;
     const absList = [];
 
@@ -216,98 +216,77 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
       const isHoliday = Boolean(centerHol) || (rec && (rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS'));
       const hasSundayClass = isSunday && rec && (rec.status === 'PRESENT' || rec.status === 'ABSENT' || rec.status === 'LATE');
 
-      if (!isFuture && !isBeforeAdmission && !isHoliday) {
-        if (!isSunday || hasSundayClass) {
-          classDays++;
-          if (rec && rec.status === 'ABSENT') {
-            absCount++;
-            absList.push(rec);
-          }
+      if (!isFuture && !isBeforeAdmission && !isHoliday && (!isSunday || hasSundayClass) && rec) {
+        if (rec.status === 'PRESENT' || rec.status === 'LATE') {
+          markedDays++;
+          presCount++;
+        } else if (rec.status === 'ABSENT') {
+          markedDays++;
+          absCount++;
+          absList.push(rec);
         }
       }
     }
 
-    const presCount = Math.max(0, classDays - absCount);
-    const pct = classDays > 0 ? Math.round((presCount / classDays) * 100) : null;
+    const pct = markedDays > 0 ? Math.round((presCount / markedDays) * 100) : null;
     absList.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
     return {
       monthPresentCount: presCount,
       monthAbsentCount: absCount,
-      monthTotalCount: classDays,
+      monthTotalCount: markedDays,
       monthPercentage: pct,
       monthAbsenceList: absList
     };
   }, [calYear, calMonth, daysInCalMonth, todayStr, admissionDateStr, studentAttendanceMap, centerHolidayMap]);
 
-  // All-time attendance & recent attendance roll call history
+  // All-time attendance & recent attendance roll call history (strictly from recorded attendance)
   const { presentDays, absentDays, totalMarkedDays, attendanceRate, recentAttendance } = useMemo(() => {
     const termStartDate = '2026-09-01';
     const effectiveStartDate = admissionDateStr && admissionDateStr > termStartDate ? admissionDateStr : termStartDate;
 
-    let totalWorkDays = 0;
+    let totalPres = 0;
     let totalAbs = 0;
-
-    const curr = new Date(effectiveStartDate + 'T00:00:00');
-    const end = new Date(todayStr + 'T00:00:00');
-
-    while (curr <= end) {
-      const dayOfWeek = curr.getDay();
-      const isSun = dayOfWeek === 0;
-      const dStr = getLocalDateStr(curr);
-      const rec = studentAttendanceMap.get(dStr);
-      const centerHol = centerHolidayMap.get(dStr);
-      const isHol = Boolean(centerHol) || (rec && (rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS'));
-      const hasSunClass = isSun && rec && (rec.status === 'PRESENT' || rec.status === 'ABSENT' || rec.status === 'LATE');
-
-      if (!isHol) {
-        if (!isSun || hasSunClass) {
-          totalWorkDays++;
-          if (rec && rec.status === 'ABSENT') {
-            totalAbs++;
-          }
-        }
-      }
-      curr.setDate(curr.getDate() + 1);
-    }
-
-    const totalPres = Math.max(0, totalWorkDays - totalAbs);
-    const rate = totalWorkDays > 0 ? Math.round((totalPres / totalWorkDays) * 100) : null;
-
-    // Build recent attendance list (last 12 working / extra class days from today backwards)
     const recent = [];
-    const checkDate = new Date(todayStr + 'T00:00:00');
-    let daysChecked = 0;
-    while (daysChecked < 30 && recent.length < 12) {
-      const dayOfWeek = checkDate.getDay();
-      const dStr = getLocalDateStr(checkDate);
-      const rec = studentAttendanceMap.get(dStr);
-      const centerHol = centerHolidayMap.get(dStr);
-      const isHol = Boolean(centerHol) || (rec && (rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS'));
-      const isSun = dayOfWeek === 0;
-      const hasSunClass = isSun && rec && (rec.status === 'PRESENT' || rec.status === 'ABSENT' || rec.status === 'LATE');
-      const isBeforeAdm = admissionDateStr && dStr < admissionDateStr;
 
-      if (!isBeforeAdm && !isHol && (!isSun || hasSunClass)) {
-        recent.push({
-          date: dStr,
-          status: rec?.status === 'ABSENT' ? 'ABSENT' : 'PRESENT',
-          remarks: rec?.remarks || (hasSunClass ? 'Sunday Extra Class' : ''),
-          isSundayClass: hasSunClass
-        });
+    studentAttendanceMap.forEach((rec, dStr) => {
+      if (dStr < effectiveStartDate || dStr > todayStr) return;
+      const centerHol = centerHolidayMap.get(dStr);
+      const isHol = Boolean(centerHol) || rec.status === 'HOLIDAY' || rec.status === 'NO_CLASS';
+      if (isHol) return;
+
+      const parts = dStr.split('-').map(Number);
+      const dayOfWeek = parts.length === 3 ? new Date(parts[0], parts[1] - 1, parts[2]).getDay() : -1;
+      const isSun = dayOfWeek === 0;
+      const isRecordedStatus = rec.status === 'PRESENT' || rec.status === 'LATE' || rec.status === 'ABSENT';
+      if (!isRecordedStatus) return;
+
+      if (rec.status === 'ABSENT') {
+        totalAbs++;
+      } else {
+        totalPres++;
       }
-      checkDate.setDate(checkDate.getDate() - 1);
-      daysChecked++;
-    }
+
+      recent.push({
+        date: dStr,
+        status: rec.status === 'ABSENT' ? 'ABSENT' : 'PRESENT',
+        remarks: rec.remarks || (isSun ? 'Sunday Extra Class' : ''),
+        isSundayClass: isSun
+      });
+    });
+
+    recent.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const totalWorkDays = totalPres + totalAbs;
+    const rate = totalWorkDays > 0 ? Math.round((totalPres / totalWorkDays) * 100) : null;
 
     return {
       presentDays: totalPres,
       absentDays: totalAbs,
       totalMarkedDays: totalWorkDays,
       attendanceRate: rate,
-      recentAttendance: recent
+      recentAttendance: recent.slice(0, 12)
     };
-  }, [admissionDateStr, todayStr, studentAttendanceMap]);
+  }, [admissionDateStr, todayStr, studentAttendanceMap, centerHolidayMap]);
 
   // Comprehensive & Month-Wise Student Exam Records
   const studentExamsList = useMemo(() => {
@@ -1670,20 +1649,17 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
                   const holidayTitle = centerHolidayTitle || (record && record.remarks) || 'Tuition Holiday';
                   const hasSundayClass = isSunday && record && (record.status === 'PRESENT' || record.status === 'LATE' || record.status === 'ABSENT');
                   
-                  // In Hayagriva Tutorials, students are PRESENT by default on all scheduled class days (Mon-Sat)
-                  // On Sunday, they are marked PRESENT only if a Sunday Extra Class was conducted and attended
-                  const isPresent = !isAbsent && !isHoliday && (
-                    (record && (record.status === 'PRESENT' || record.status === 'LATE')) ||
-                    (!isSunday && !isFuture && !isBeforeAdmission)
-                  );
+                  // Only show Present when explicitly marked PRESENT or LATE (never assume unmarked days are Present)
+                  const isPresent = !isAbsent && !isHoliday && Boolean(record && (record.status === 'PRESENT' || record.status === 'LATE'));
+                  const isUnmarked = !isHoliday && !isAbsent && !isPresent && !isSunday && !isFuture && !isBeforeAdmission;
 
                   let cellClass = 'cal-cell';
                   if (isHoliday) cellClass += ' cell-holiday';
                   else if (isAbsent) cellClass += ' cell-absent';
                   else if (hasSundayClass && isPresent) cellClass += ' cell-present cell-extra-class';
                   else if (isPresent) cellClass += ' cell-present';
+                  else if (isUnmarked) cellClass += ' cell-unmarked';
                   else if (isSunday) cellClass += ' cell-weekend';
-                  else if (isFuture) cellClass += ' cell-future';
                   else cellClass += ' cell-future';
 
                   if (isToday) cellClass += ' cell-today';
@@ -1727,6 +1703,10 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
                               <span className="status-text">{hasSundayClass ? 'Extra Class' : 'Present'}</span>
                             </span>
                           </div>
+                        ) : isUnmarked ? (
+                          <span className="status-pill-unmarked" title="Attendance not marked yet for this date">
+                            Not Marked
+                          </span>
                         ) : isSunday ? (
                           <span className="cell-dim-label">Sun / Off</span>
                         ) : null}
@@ -3248,10 +3228,28 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
           box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
         }
 
-        /* Weekend / Future */
+        /* Weekend / Unmarked / Future */
         .cell-weekend {
           background: rgba(15, 23, 42, 0.22);
           opacity: 0.55;
+        }
+        .cell-unmarked {
+          background: rgba(15, 23, 42, 0.28);
+          border: 1px dashed rgba(148, 163, 184, 0.25);
+        }
+        .status-pill-unmarked {
+          font-size: 0.58rem;
+          font-weight: 600;
+          color: #94A3B8;
+          background: rgba(148, 163, 184, 0.1);
+          border-radius: 4px;
+          padding: 2px 4px;
+          text-align: center;
+          width: 100%;
+          box-sizing: border-box;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         .cell-future {
           background: rgba(15, 23, 42, 0.12);

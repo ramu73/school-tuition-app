@@ -499,9 +499,20 @@ export default function Attendance({
         })
         .filter(Boolean);
 
-  const overallTurnout = activeStudentsTotal > 0 
-    ? (isTuitionHoliday ? null : Math.max(0, Math.round(((activeStudentsTotal - allAbsenteesForDate.length) / activeStudentsTotal) * 100)))
-    : 100;
+  const activeStudentIdSet = new Set(accessibleStudents.filter(s => s.status === 'ACTIVE').map(s => String(s.id)));
+  const recordedForDateCount = isTuitionHoliday
+    ? 0
+    : attendance.filter(a =>
+        a.date === selectedDate &&
+        activeStudentIdSet.has(String(a.studentId)) &&
+        (a.status === 'PRESENT' || a.status === 'ABSENT' || a.status === 'LATE')
+      ).length;
+
+  const overallTurnout = isTuitionHoliday
+    ? null
+    : recordedForDateCount > 0
+    ? Math.max(0, Math.round(((recordedForDateCount - allAbsenteesForDate.length) / recordedForDateCount) * 100))
+    : null;
 
   // Filtered All Absentees list for table
   const filteredAllAbsentees = allAbsenteesForDate.filter(s => {
@@ -849,7 +860,9 @@ export default function Attendance({
                       ? `🌴 Holiday (${activeHolidayTitle})`
                       : isSelectedDateSunday && !isSundayExtraClass
                       ? '🌴 Weekly Holiday'
-                      : `${overallTurnout}%`}
+                      : overallTurnout !== null
+                      ? `${overallTurnout}%`
+                      : 'Not Marked Yet'}
                   </strong>
                 </span>
               </div>
@@ -992,6 +1005,8 @@ export default function Attendance({
                   <span style={{ fontSize: '42px', lineHeight: 1 }}>🌴</span>
                 ) : isSelectedDateSunday && !isSundayExtraClass ? (
                   <span style={{ fontSize: '42px', lineHeight: 1 }}>🌴</span>
+                ) : recordedForDateCount === 0 ? (
+                  <Clock size={46} className="text-amber" />
                 ) : (
                   <CheckCircle2 size={46} className="text-emerald" />
                 )}
@@ -1001,6 +1016,8 @@ export default function Attendance({
                   ? `Tuition Holiday — ${activeHolidayTitle}`
                   : isSelectedDateSunday && !isSundayExtraClass
                   ? `Sunday Weekly Holiday (${formattedSelectedDate})`
+                  : recordedForDateCount === 0
+                  ? `Attendance Not Marked Yet (${formattedSelectedDate})`
                   : `100% Attendance on ${formattedSelectedDate}!`}
               </h2>
               <p className="celebration-subtitle">
@@ -1008,7 +1025,9 @@ export default function Attendance({
                   ? `Tuition classes are closed on ${formattedSelectedDate} for ${activeHolidayTitle}. No absences recorded and students are not penalized.`
                   : isSelectedDateSunday && !isSundayExtraClass
                   ? 'Sundays are configured as weekly holidays for all tuition batches. Attendance is not marked and students are not marked absent.'
-                  : 'No students across Classes 1 to 10 are marked absent for this date. All enrolled students are marked Present.'}
+                  : recordedForDateCount === 0
+                  ? 'No attendance has been saved yet for this date. Open the Roll Call Register to mark Present or Absent.'
+                  : 'No students across Classes 1 to 10 are marked absent for this date. All marked students are Present.'}
               </p>
               <div className="celebration-actions">
                 {isDeclaredHoliday ? (
@@ -1866,6 +1885,9 @@ export default function Attendance({
                 const holName = centerHolidaysMap.get(dStr);
                 const dayRecords = (attendance || []).filter(a => a.date === dStr);
                 const hasExtraClass = isSun && dayRecords.some(a => a.status === 'PRESENT' || a.status === 'LATE' || a.status === 'ABSENT');
+                const recordedCount = isDeclaredHol || (isSun && !hasExtraClass)
+                  ? 0
+                  : dayRecords.filter(a => a.status === 'PRESENT' || a.status === 'LATE' || a.status === 'ABSENT').length;
                 const absentCount = isDeclaredHol || (isSun && !hasExtraClass) ? 0 : dayRecords.filter(a => a.status === 'ABSENT').length;
                 const isPastOrToday = dStr <= todayDateStr;
 
@@ -1939,17 +1961,28 @@ export default function Attendance({
                             <AlertTriangle size={11} />
                             <span>{absentCount} Absent</span>
                           </div>
-                        ) : (
+                        ) : recordedCount > 0 ? (
                           <div 
                             className="cal-present-tag cursor-pointer"
                             onClick={() => {
                               setSelectedDate(dStr);
                               setViewMode('all-absentees');
                             }}
-                            title="Classes conducted, all attended. Click to view."
+                            title={`${recordedCount} marked Present. Click to view.`}
                           >
                             <Check size={11} />
-                            <span>Normal Class</span>
+                            <span>All Present</span>
+                          </div>
+                        ) : (
+                          <div
+                            className="cal-unmarked-label cursor-pointer"
+                            onClick={() => {
+                              setSelectedDate(dStr);
+                              setViewMode('batch');
+                            }}
+                            title="Attendance not marked yet for this date. Click to take roll call."
+                          >
+                            <span>Not Marked</span>
                           </div>
                         )
                       ) : (
@@ -2280,6 +2313,16 @@ export default function Attendance({
           font-size: 0.625rem;
           color: #475569;
           text-align: center;
+        }
+        .cal-unmarked-label {
+          font-size: 0.625rem;
+          color: #94A3B8;
+          background: rgba(148, 163, 184, 0.1);
+          border: 1px dashed rgba(148, 163, 184, 0.3);
+          border-radius: 4px;
+          padding: 2px 4px;
+          text-align: center;
+          font-weight: 600;
         }
         .cal-absent-tag {
           background: rgba(244, 63, 94, 0.18);
