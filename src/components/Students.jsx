@@ -19,6 +19,7 @@ import {
   PauseCircle,
   PlayCircle,
   Clock,
+  Calendar,
   Download,
   ExternalLink
 } from 'lucide-react';
@@ -53,6 +54,7 @@ export default function Students({
   const [editingMarkExamId, setEditingMarkExamId] = useState(null);
   const [markDraft, setMarkDraft] = useState({ marksObtained: '', isAbsent: false, subject: '', remarks: '' });
   const [markSaveToast, setMarkSaveToast] = useState(null);
+  const [selectedProfileExamMonth, setSelectedProfileExamMonth] = useState('ALL');
 
   const isAdmin = currentUser?.role === USER_ROLES.ADMIN;
 
@@ -936,7 +938,7 @@ export default function Students({
                           <button 
                             className="btn-icon" 
                             title="View Profile & Ledger"
-                            onClick={() => setSelectedStudent(student)}
+                            onClick={() => { setSelectedStudent(student); setSelectedProfileExamMonth('ALL'); setEditingMarkExamId(null); }}
                           >
                             <Eye size={15} />
                           </button>
@@ -1228,7 +1230,7 @@ export default function Students({
           <div className="modal-content profile-modal">
             <div className="modal-header">
               <h2 className="modal-title">Student Profile & Ledger</h2>
-              <button className="close-btn" onClick={() => { setSelectedStudent(null); setEditingMarkExamId(null); setMarkSaveToast(null); }}>
+              <button className="close-btn" onClick={() => { setSelectedStudent(null); setEditingMarkExamId(null); setMarkSaveToast(null); setSelectedProfileExamMonth('ALL'); }}>
                 <X size={20} />
               </button>
             </div>
@@ -1433,139 +1435,244 @@ export default function Students({
                 );
               }
 
+              const monthGroupsMap = new Map();
+              relevantExams.forEach(exam => {
+                const cleanDate = String(exam.date || '').replace(/\//g, '-').trim();
+                let ymKey = 'OTHER';
+                let ymLabel = 'Other Tests';
+                if (/^\d{4}-\d{2}/.test(cleanDate)) {
+                  ymKey = cleanDate.slice(0, 7);
+                  const [yr, mo] = ymKey.split('-').map(Number);
+                  if (!isNaN(yr) && !isNaN(mo) && mo >= 1 && mo <= 12) {
+                    ymLabel = new Date(yr, mo - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                  }
+                }
+                if (!monthGroupsMap.has(ymKey)) {
+                  monthGroupsMap.set(ymKey, { yearMonth: ymKey, monthLabel: ymLabel, exams: [] });
+                }
+                monthGroupsMap.get(ymKey).exams.push(exam);
+              });
+
+              const monthGroups = Array.from(monthGroupsMap.values()).sort((a, b) => {
+                if (a.yearMonth === 'OTHER') return 1;
+                if (b.yearMonth === 'OTHER') return -1;
+                return b.yearMonth.localeCompare(a.yearMonth);
+              });
+
+              const activeMonthKey = (selectedProfileExamMonth === 'ALL' || monthGroupsMap.has(selectedProfileExamMonth))
+                ? selectedProfileExamMonth
+                : 'ALL';
+              const visibleGroups = activeMonthKey === 'ALL'
+                ? monthGroups
+                : monthGroups.filter(g => g.yearMonth === activeMonthKey);
+
               return (
-                <div className="mini-ledger-table" style={{ maxHeight: '260px' }}>
-                  {relevantExams.map(exam => {
-                    const mark = markByExamId.get(Number(exam.id));
-                    const isEditing = Number(editingMarkExamId) === Number(exam.id);
-                    const isAbs = Boolean(mark && (mark.isAbsent || mark.marksObtained === 'AB'));
-                    const hasScore = Boolean(mark && !isAbs && mark.marksObtained !== '' && mark.marksObtained !== null && mark.marksObtained !== undefined);
-                    const total = Number(exam.totalMarks) || 50;
-                    const pass = Number(exam.passingMarks) || 18;
-                    const isPassed = hasScore && Number(mark.marksObtained) >= pass;
-                    const subjectOptions = Array.from(new Set([exam.subject, mark?.subject, ...classSubjects].filter(Boolean)));
+                <>
+                  {monthGroups.length > 1 && (
+                    <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                      <button
+                        type="button"
+                        className={`pill-btn ${activeMonthKey === 'ALL' ? 'active' : ''}`}
+                        style={{ padding: '3px 10px', fontSize: '0.7rem' }}
+                        onClick={() => setSelectedProfileExamMonth('ALL')}
+                      >
+                        All Months ({relevantExams.length})
+                      </button>
+                      {monthGroups.map(g => (
+                        <button
+                          key={g.yearMonth}
+                          type="button"
+                          className={`pill-btn ${activeMonthKey === g.yearMonth ? 'active' : ''}`}
+                          style={{ padding: '3px 10px', fontSize: '0.7rem' }}
+                          onClick={() => setSelectedProfileExamMonth(g.yearMonth)}
+                        >
+                          {g.monthLabel} ({g.exams.length})
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
-                    if (isEditing) {
+                  <div className="mini-ledger-table" style={{ maxHeight: '300px' }}>
+                    {visibleGroups.map(group => {
+                      let gradedCount = 0;
+                      let passedCount = 0;
+                      let pctSum = 0;
+                      group.exams.forEach(ex => {
+                        const mk = markByExamId.get(Number(ex.id));
+                        const abs = Boolean(mk && (mk.isAbsent || mk.marksObtained === 'AB'));
+                        const valid = Boolean(mk && !abs && mk.marksObtained !== '' && mk.marksObtained !== null && mk.marksObtained !== undefined);
+                        if (valid) {
+                          gradedCount++;
+                          const tot = Number(ex.totalMarks) || 50;
+                          const ps = Number(ex.passingMarks) || 18;
+                          if (Number(mk.marksObtained) >= ps) passedCount++;
+                          pctSum += Math.round((Number(mk.marksObtained) / tot) * 100);
+                        }
+                      });
+                      const avgPct = gradedCount > 0 ? Math.round(pctSum / gradedCount) : null;
+
                       return (
-                        <div key={exam.id} className="ledger-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px', background: 'rgba(99, 102, 241, 0.08)', borderColor: 'rgba(99, 102, 241, 0.4)' }}>
-                          <div className="flex items-center justify-between gap-2">
-                            <div>
-                              <span className="font-semibold text-white">{exam.title || 'Class Test'}</span>
-                              <span className="text-3xs text-muted ml-2">({exam.date} • Max {total}, Pass {pass})</span>
+                        <div key={group.yearMonth} className="mb-2">
+                          <div
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded mb-1.5"
+                            style={{
+                              background: 'rgba(99, 102, 241, 0.1)',
+                              border: '1px solid rgba(99, 102, 241, 0.25)',
+                              fontSize: '0.74rem'
+                            }}
+                          >
+                            <span className="font-bold text-white flex items-center gap-1.5">
+                              <Calendar size={12} className="text-primary" />
+                              <span>{group.monthLabel}</span>
+                              <span className="text-3xs text-muted font-normal">({group.exams.length} {group.exams.length === 1 ? 'Test' : 'Tests'})</span>
+                            </span>
+                            <div className="flex items-center gap-2 text-3xs">
+                              {avgPct !== null && (
+                                <span className="text-sky-300 font-semibold">Avg: {avgPct}%</span>
+                              )}
+                              {gradedCount > 0 && (
+                                <span className="text-emerald font-semibold">{passedCount}/{gradedCount} Passed</span>
+                              )}
                             </div>
-                            <button
-                              type="button"
-                              className="btn btn-xs"
-                              style={{
-                                background: markDraft.isAbsent ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.06)',
-                                border: markDraft.isAbsent ? '1px solid #F59E0B' : '1px solid rgba(255,255,255,0.15)',
-                                color: markDraft.isAbsent ? '#FDE68A' : '#CBD5E1',
-                                fontWeight: 700,
-                                padding: '2px 8px'
-                              }}
-                              onClick={() => setMarkDraft(prev => ({
-                                ...prev,
-                                isAbsent: !prev.isAbsent,
-                                marksObtained: !prev.isAbsent ? '' : prev.marksObtained
-                              }))}
-                            >
-                              {markDraft.isAbsent ? 'AB (Absent) ✓' : 'Mark AB'}
-                            </button>
                           </div>
 
-                          <div className="grid gap-2" style={{ gridTemplateColumns: '95px 1fr 1.2fr' }}>
-                            <input
-                              type="number"
-                              min="0"
-                              max={total}
-                              step="0.5"
-                              disabled={markDraft.isAbsent}
-                              placeholder={markDraft.isAbsent ? 'AB' : `0-${total}`}
-                              className="form-input text-xs"
-                              style={{ padding: '5px 8px' }}
-                              value={markDraft.isAbsent ? '' : markDraft.marksObtained}
-                              onChange={(e) => setMarkDraft(prev => ({ ...prev, marksObtained: e.target.value }))}
-                            />
-                            <select
-                              className="form-select text-xs"
-                              style={{ padding: '5px 8px' }}
-                              value={markDraft.subject}
-                              onChange={(e) => setMarkDraft(prev => ({ ...prev, subject: e.target.value }))}
-                            >
-                              {subjectOptions.map(subj => (
-                                <option key={subj} value={subj}>{subj}</option>
-                              ))}
-                            </select>
-                            <input
-                              type="text"
-                              placeholder="Remarks (optional)"
-                              className="form-input text-xs"
-                              style={{ padding: '5px 8px' }}
-                              value={markDraft.remarks}
-                              onChange={(e) => setMarkDraft(prev => ({ ...prev, remarks: e.target.value }))}
-                            />
-                          </div>
+                          <div className="flex flex-col gap-1.5">
+                            {group.exams.map(exam => {
+                              const mark = markByExamId.get(Number(exam.id));
+                              const isEditing = Number(editingMarkExamId) === Number(exam.id);
+                              const isAbs = Boolean(mark && (mark.isAbsent || mark.marksObtained === 'AB'));
+                              const hasScore = Boolean(mark && !isAbs && mark.marksObtained !== '' && mark.marksObtained !== null && mark.marksObtained !== undefined);
+                              const total = Number(exam.totalMarks) || 50;
+                              const pass = Number(exam.passingMarks) || 18;
+                              const isPassed = hasScore && Number(mark.marksObtained) >= pass;
+                              const subjectOptions = Array.from(new Set([exam.subject, mark?.subject, ...classSubjects].filter(Boolean)));
 
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-secondary"
-                              onClick={() => setEditingMarkExamId(null)}
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-xs btn-success"
-                              disabled={!markDraft.isAbsent && (markDraft.marksObtained === '' || markDraft.marksObtained === null)}
-                              onClick={() => handleSaveStudentMark(selectedStudent, exam)}
-                            >
-                              Save Mark
-                            </button>
+                              if (isEditing) {
+                                return (
+                                  <div key={exam.id} className="ledger-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '8px', background: 'rgba(99, 102, 241, 0.08)', borderColor: 'rgba(99, 102, 241, 0.4)' }}>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div>
+                                        <span className="font-semibold text-white">{exam.title || 'Class Test'}</span>
+                                        <span className="text-3xs text-muted ml-2">({exam.date} • Max {total}, Pass {pass})</span>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs"
+                                        style={{
+                                          background: markDraft.isAbsent ? 'rgba(245, 158, 11, 0.25)' : 'rgba(255,255,255,0.06)',
+                                          border: markDraft.isAbsent ? '1px solid #F59E0B' : '1px solid rgba(255,255,255,0.15)',
+                                          color: markDraft.isAbsent ? '#FDE68A' : '#CBD5E1',
+                                          fontWeight: 700,
+                                          padding: '2px 8px'
+                                        }}
+                                        onClick={() => setMarkDraft(prev => ({
+                                          ...prev,
+                                          isAbsent: !prev.isAbsent,
+                                          marksObtained: !prev.isAbsent ? '' : prev.marksObtained
+                                        }))}
+                                      >
+                                        {markDraft.isAbsent ? 'AB (Absent) ✓' : 'Mark AB'}
+                                      </button>
+                                    </div>
+
+                                    <div className="grid gap-2" style={{ gridTemplateColumns: '95px 1fr 1.2fr' }}>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        max={total}
+                                        step="0.5"
+                                        disabled={markDraft.isAbsent}
+                                        placeholder={markDraft.isAbsent ? 'AB' : `0-${total}`}
+                                        className="form-input text-xs"
+                                        style={{ padding: '5px 8px' }}
+                                        value={markDraft.isAbsent ? '' : markDraft.marksObtained}
+                                        onChange={(e) => setMarkDraft(prev => ({ ...prev, marksObtained: e.target.value }))}
+                                      />
+                                      <select
+                                        className="form-select text-xs"
+                                        style={{ padding: '5px 8px' }}
+                                        value={markDraft.subject}
+                                        onChange={(e) => setMarkDraft(prev => ({ ...prev, subject: e.target.value }))}
+                                      >
+                                        {subjectOptions.map(subj => (
+                                          <option key={subj} value={subj}>{subj}</option>
+                                        ))}
+                                      </select>
+                                      <input
+                                        type="text"
+                                        placeholder="Remarks (optional)"
+                                        className="form-input text-xs"
+                                        style={{ padding: '5px 8px' }}
+                                        value={markDraft.remarks}
+                                        onChange={(e) => setMarkDraft(prev => ({ ...prev, remarks: e.target.value }))}
+                                      />
+                                    </div>
+
+                                    <div className="flex items-center justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs btn-secondary"
+                                        onClick={() => setEditingMarkExamId(null)}
+                                      >
+                                        Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-xs btn-success"
+                                        disabled={!markDraft.isAbsent && (markDraft.marksObtained === '' || markDraft.marksObtained === null)}
+                                        onClick={() => handleSaveStudentMark(selectedStudent, exam)}
+                                      >
+                                        Save Mark
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div key={exam.id} className="ledger-row">
+                                  <div>
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className="font-semibold">{exam.title || 'Class Test'}</span>
+                                      <span className="text-3xs text-muted">({mark?.subject || exam.subject} • {exam.date})</span>
+                                    </div>
+                                    {mark?.remarks && (
+                                      <div className="text-3xs text-muted mt-0.5 italic">
+                                        {mark.remarks}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {isAbs ? (
+                                      <span className="badge badge-warning" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#FBBF24', borderColor: 'rgba(245, 158, 11, 0.4)' }}>
+                                        Absent
+                                      </span>
+                                    ) : hasScore ? (
+                                      <span className={`badge ${isPassed ? 'badge-success' : 'badge-warning'}`}>
+                                        {mark.marksObtained} / {total}
+                                      </span>
+                                    ) : (
+                                      <span className="text-3xs text-muted">Not Graded</span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn btn-xs btn-secondary"
+                                      style={{ padding: '3px 8px', fontSize: '0.7rem' }}
+                                      onClick={() => handleOpenEditStudentMark(exam, mark)}
+                                      title={mark ? 'Edit marks or remarks' : 'Enter marks for this test'}
+                                    >
+                                      {mark ? 'Edit' : '+ Enter'}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
                       );
-                    }
-
-                    return (
-                      <div key={exam.id} className="ledger-row">
-                        <div>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="font-semibold">{exam.title || 'Class Test'}</span>
-                            <span className="text-3xs text-muted">({mark?.subject || exam.subject} • {exam.date})</span>
-                          </div>
-                          {mark?.remarks && (
-                            <div className="text-3xs text-muted mt-0.5 italic">
-                              {mark.remarks}
-                            </div>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {isAbs ? (
-                            <span className="badge badge-warning" style={{ background: 'rgba(245, 158, 11, 0.2)', color: '#FBBF24', borderColor: 'rgba(245, 158, 11, 0.4)' }}>
-                              Absent
-                            </span>
-                          ) : hasScore ? (
-                            <span className={`badge ${isPassed ? 'badge-success' : 'badge-warning'}`}>
-                              {mark.marksObtained} / {total}
-                            </span>
-                          ) : (
-                            <span className="text-3xs text-muted">Not Graded</span>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-secondary"
-                            style={{ padding: '3px 8px', fontSize: '0.7rem' }}
-                            onClick={() => handleOpenEditStudentMark(exam, mark)}
-                            title={mark ? 'Edit marks or remarks' : 'Enter marks for this test'}
-                          >
-                            {mark ? 'Edit' : '+ Enter'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                    })}
+                  </div>
+                </>
               );
             })()}
 
