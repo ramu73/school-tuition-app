@@ -344,6 +344,122 @@ export function upsertTutorFeedbackList(prevFeedbackList = [], newFb) {
   return [{ ...newFb, id: nextId }, ...normalized];
 }
 
+/**
+ * Extract date (YYYY-MM-DD) and reason from a center-wide holiday/closure announcement,
+ * or return null if the announcement is not a center-wide closure notice.
+ */
+export function extractHolidayAnnouncementInfo(announcement) {
+  if (!announcement) return null;
+  if (announcement.targetType && announcement.targetType !== 'ALL') return null;
+
+  const title = String(announcement.title || '').trim();
+  const message = String(announcement.message || '').trim();
+  if (/special\s+sunday/i.test(title)) return null;
+
+  const isHolidayNotice =
+    /\b(holiday|tuition\s+closed|class\s+suspension)\b/i.test(title) ||
+    /\b(will\s+remain\s+\*?closed|classes\s+are\s+closed|tuition\s+holiday)\b/i.test(message);
+
+  if (!isHolidayNotice) return null;
+
+  // Prefer explicit date in message body (DD/MM/YYYY, DD-MM-YYYY, or YYYY-MM-DD)
+  let resolvedDate = null;
+  const isoMatch = message.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
+  const dmyMatch = message.match(/\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b/);
+  if (isoMatch) {
+    resolvedDate = `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  } else if (dmyMatch) {
+    const dd = dmyMatch[1].padStart(2, '0');
+    const mm = dmyMatch[2].padStart(2, '0');
+    resolvedDate = `${dmyMatch[3]}-${mm}-${dd}`;
+  } else if (announcement.date) {
+    resolvedDate = String(announcement.date).split('T')[0];
+  }
+
+  if (!resolvedDate || !/^\d{4}-\d{2}-\d{2}$/.test(resolvedDate)) return null;
+
+  let reason = '';
+  if (/^tuition\s+closed\s*:/i.test(title)) {
+    reason = title.replace(/^tuition\s+closed\s*:\s*/i, '').trim();
+  }
+  if (!reason) {
+    const reasonMatch = message.match(/(?:on account of|due to)\s+[*"]?([^.*\n".,]+)/i);
+    if (reasonMatch && reasonMatch[1]) {
+      reason = reasonMatch[1].trim();
+    }
+  }
+  if (!reason) {
+    reason = title || 'Tuition Holiday';
+  }
+
+  return { date: resolvedDate, reason };
+}
+
+/**
+ * Build a unified Map<YYYY-MM-DD, reason> of center-wide holidays from both
+ * attendance ('HOLIDAY'/'NO_CLASS') and center-wide holiday announcements.
+ * Explicit non-holiday attendance ('PRESENT'/'ABSENT'/'LATE') takes precedence
+ * over announcement-only entries so conducted classes are never masked.
+ */
+export function buildCenterHolidaysMap(attendance = [], announcements = []) {
+  const map = new Map();
+  const workingDatesWithAttendance = new Set();
+
+  (attendance || []).forEach(a => {
+    if (!a?.date) return;
+    if (a.status === 'HOLIDAY' || a.status === 'NO_CLASS') {
+      if (!map.has(a.date)) {
+        map.set(a.date, a.remarks || 'Tuition Holiday');
+      }
+    } else if (a.status === 'PRESENT' || a.status === 'ABSENT' || a.status === 'LATE') {
+      workingDatesWithAttendance.add(a.date);
+    }
+  });
+
+  (announcements || []).forEach(ann => {
+    const info = extractHolidayAnnouncementInfo(ann);
+    if (info && !map.has(info.date) && !workingDatesWithAttendance.has(info.date)) {
+      map.set(info.date, info.reason);
+    }
+  });
+
+  return map;
+}
+
+/**
+ * Build an updated attendance list replacing all records on targetDate
+ * with HOLIDAY entries across active students (or a CENTER_WIDE fallback).
+ */
+export function buildHolidayAttendanceRecords(attendance = [], students = [], targetDate, holidayReason = 'Tuition Holiday') {
+  const reason = (holidayReason || 'Tuition Holiday').trim();
+  const updated = (attendance || []).filter(a => a.date !== targetDate);
+  const activeStudentsList = (students || []).filter(s => (s.status || 'ACTIVE') === 'ACTIVE');
+
+  if (activeStudentsList.length === 0) {
+    updated.push({
+      id: generateNextId(updated),
+      studentId: 'CENTER_WIDE',
+      date: targetDate,
+      status: 'HOLIDAY',
+      remarks: reason
+    });
+  } else {
+    activeStudentsList.forEach(st => {
+      updated.push({
+        id: generateNextId(updated),
+        studentId: st.id,
+        batchId: st.batchId,
+        classCode: st.classCode,
+        date: targetDate,
+        status: 'HOLIDAY',
+        remarks: reason
+      });
+    });
+  }
+
+  return updated;
+}
+
 // Clean blank slate template (0 students, standard classes)
 export function getEmptyTuitionData() {
   return {

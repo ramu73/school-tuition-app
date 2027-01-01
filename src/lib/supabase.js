@@ -4,7 +4,7 @@
 // ==========================================================================
 
 import { createClient } from '@supabase/supabase-js';
-import { getSupabaseConfig, INITIAL_CLASSES } from './storage.js';
+import { getSupabaseConfig, INITIAL_CLASSES, extractHolidayAnnouncementInfo } from './storage.js';
 import { getStaffAccounts } from './auth.js';
 
 let supabaseInstance = null;
@@ -917,6 +917,56 @@ export async function deleteAttendanceForDateFromSupabase(targetDate, holidayOnl
     return { success: true };
   } catch (err) {
     console.error('Error deleting attendance rows for date from Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+// Delete a single announcement row from Supabase
+export async function deleteAnnouncementFromSupabase(announcementId) {
+  const supabase = getSupabaseClient();
+  if (!supabase || !announcementId) return { success: false };
+  try {
+    const { error } = await supabase.from('announcements').delete().eq('id', announcementId);
+    if (error) throw error;
+    return { success: true };
+  } catch (err) {
+    console.error('Error deleting announcement from Supabase:', err);
+    return { success: false, error: err.message };
+  }
+}
+
+// Delete any center-wide holiday announcements matching targetDate from Supabase
+export async function deleteHolidayAnnouncementsForDateFromSupabase(targetDate) {
+  const supabase = getSupabaseClient();
+  if (!supabase || !targetDate) return { success: false };
+  try {
+    const { data: rows, error: fetchErr } = await supabase
+      .from('announcements')
+      .select('id, title, message, target_type, announcement_date');
+    if (fetchErr) throw fetchErr;
+
+    const matchingIds = (rows || [])
+      .filter(r => {
+        const info = extractHolidayAnnouncementInfo({
+          title: r.title,
+          message: r.message,
+          targetType: r.target_type,
+          date: r.announcement_date
+        });
+        return info && info.date === targetDate;
+      })
+      .map(r => r.id);
+
+    if (matchingIds.length > 0) {
+      const { error: delErr } = await supabase
+        .from('announcements')
+        .delete()
+        .in('id', matchingIds);
+      if (delErr) throw delErr;
+    }
+    return { success: true };
+  } catch (err) {
+    console.error('Error deleting holiday announcements for date from Supabase:', err);
     return { success: false, error: err.message };
   }
 }

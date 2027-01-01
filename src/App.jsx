@@ -682,7 +682,7 @@ export default function App() {
                   })),
                   fees: [],
                   receipts: [],
-                  announcements: []
+                  announcements: (data.announcements || []).filter(a => !a.targetType || a.targetType === 'ALL')
                 }
               : data;
             const scopedSaveData = isTeacherRole

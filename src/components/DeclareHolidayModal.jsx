@@ -11,8 +11,8 @@ import {
   Send,
   ExternalLink
 } from 'lucide-react';
-import { generateNextId, getLocalDateStr } from '../lib/storage';
-import { deleteAttendanceForDateFromSupabase } from '../lib/supabase';
+import { generateNextId, getLocalDateStr, buildCenterHolidaysMap, buildHolidayAttendanceRecords, extractHolidayAnnouncementInfo } from '../lib/storage';
+import { deleteAttendanceForDateFromSupabase, deleteHolidayAnnouncementsForDateFromSupabase } from '../lib/supabase';
 
 export default function DeclareHolidayModal({
   isOpen,
@@ -42,13 +42,10 @@ export default function DeclareHolidayModal({
   const [isSuccessView, setIsSuccessView] = useState(false);
   const [successData, setSuccessData] = useState(null);
 
-  // Check if target date is already a declared holiday
-  const existingHolidayRec = useMemo(() => {
-    return (attendance || []).find(a => a.date === targetDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS'));
-  }, [attendance, targetDate]);
-
-  const isAlreadyHoliday = Boolean(existingHolidayRec);
-  const activeExistingReason = existingHolidayRec?.remarks || '';
+  // Check if target date is already a declared holiday (attendance or center-wide holiday announcement)
+  const centerHolidaysMap = useMemo(() => buildCenterHolidaysMap(attendance, announcements), [attendance, announcements]);
+  const isAlreadyHoliday = centerHolidaysMap.has(targetDate);
+  const activeExistingReason = centerHolidaysMap.get(targetDate) || '';
 
   // Formatted date string for user-facing prompts
   const formattedDate = useMemo(() => {
@@ -115,37 +112,18 @@ export default function DeclareHolidayModal({
       return;
     }
 
-    // 1. Remove previous records for this date
-    let updatedAttendance = (attendance || []).filter(a => a.date !== targetDate);
+    // 1. Remove previous records for this date & populate HOLIDAY records across active students
+    const updatedAttendance = buildHolidayAttendanceRecords(attendance, students, targetDate, holidayTitle);
     const activeStudentsList = (students || []).filter(s => (s.status || 'ACTIVE') === 'ACTIVE');
-
-    if (activeStudentsList.length === 0) {
-      updatedAttendance.push({
-        id: generateNextId(updatedAttendance),
-        studentId: 'CENTER_WIDE',
-        date: targetDate,
-        status: 'HOLIDAY',
-        remarks: holidayTitle
-      });
-    } else {
-      activeStudentsList.forEach(st => {
-        updatedAttendance.push({
-          id: generateNextId(updatedAttendance),
-          studentId: st.id,
-          batchId: st.batchId,
-          classCode: st.classCode,
-          date: targetDate,
-          status: 'HOLIDAY',
-          remarks: holidayTitle
-        });
-      });
-    }
 
     // 2. Add announcement to Parent Portal if checked
     let updatedAnnouncements = Array.isArray(announcements) ? [...announcements] : [];
     if (alsoAnnounce) {
-      // Remove previous duplicate announcement for this date if exists
-      updatedAnnouncements = updatedAnnouncements.filter(a => !(a.date === targetDate && a.title?.includes('Tuition Closed')));
+      // Remove previous duplicate holiday announcement for this date if exists
+      updatedAnnouncements = updatedAnnouncements.filter(a => {
+        const info = extractHolidayAnnouncementInfo(a);
+        return !(info && info.date === targetDate);
+      });
 
       const newAnn = {
         id: generateNextId(updatedAnnouncements),
@@ -186,7 +164,10 @@ export default function DeclareHolidayModal({
   const handleRevertHoliday = () => {
     if (window.confirm(`Revert ${formattedDate} back to normal working day? Regular classes will resume and attendance roll call will be active.`)) {
       const remainingAttendance = (attendance || []).filter(a => !(a.date === targetDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS')));
-      const remainingAnnouncements = (announcements || []).filter(a => !(a.date === targetDate && a.title?.includes('Tuition Closed')));
+      const remainingAnnouncements = (announcements || []).filter(a => {
+        const info = extractHolidayAnnouncementInfo(a);
+        return !(info && info.date === targetDate);
+      });
 
       if (typeof onSaveData === 'function') {
         onSaveData({
@@ -197,6 +178,9 @@ export default function DeclareHolidayModal({
 
       deleteAttendanceForDateFromSupabase(targetDate, true).catch(err => {
         console.warn('Could not delete holiday rows from Supabase:', err);
+      });
+      deleteHolidayAnnouncementsForDateFromSupabase(targetDate).catch(err => {
+        console.warn('Could not delete holiday announcements from Supabase:', err);
       });
 
       onClose();

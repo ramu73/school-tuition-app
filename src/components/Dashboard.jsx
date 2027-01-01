@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import HayagrivaLogo from './HayagrivaLogo';
 import DeclareHolidayModal from './DeclareHolidayModal';
-import { getLocalDateStr } from '../lib/storage';
+import { getLocalDateStr, buildCenterHolidaysMap } from '../lib/storage';
 import { USER_ROLES } from '../lib/auth';
 
 export default function Dashboard({ 
@@ -114,9 +114,9 @@ export default function Dashboard({
   const todayDateObj = new Date();
   const isTodaySunday = todayDateObj.getDay() === 0;
   const todayStr = getLocalDateStr(todayDateObj);
-  const todayHolidayRec = attendance.find(a => a.date === todayStr && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS'));
-  const isTodayHoliday = Boolean(todayHolidayRec);
-  const todayHolidayTitle = todayHolidayRec?.remarks || 'Tuition Holiday';
+  const centerHolidaysMap = buildCenterHolidaysMap(attendance, data?.announcements || []);
+  const isTodayHoliday = centerHolidaysMap.has(todayStr);
+  const todayHolidayTitle = centerHolidaysMap.get(todayStr) || 'Tuition Holiday';
 
   const activeStudentIdSet = new Set(activeStudents.map(s => String(s.id)));
   const todayAttendance = attendance.filter(a => {

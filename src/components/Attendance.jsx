@@ -22,8 +22,8 @@ import {
   ChevronLeft,
   ChevronRight
 } from 'lucide-react';
-import { generateNextId, getLocalDateStr } from '../lib/storage';
-import { deleteAttendanceForDateFromSupabase } from '../lib/supabase';
+import { generateNextId, getLocalDateStr, buildCenterHolidaysMap, buildHolidayAttendanceRecords, extractHolidayAnnouncementInfo } from '../lib/storage';
+import { deleteAttendanceForDateFromSupabase, deleteHolidayAnnouncementsForDateFromSupabase } from '../lib/supabase';
 import { USER_ROLES } from '../lib/auth';
 import DeclareHolidayModal from './DeclareHolidayModal';
 
@@ -106,26 +106,14 @@ export default function Attendance({
   const [holidayModalDate, setHolidayModalDate] = useState(todayDateStr);
   const [holidayModalReason, setHolidayModalReason] = useState('');
 
-  // Declared Center Holiday detection for selected date
-  const declaredHolidayRec = useMemo(() => {
-    return (attendance || []).find(a => a.date === selectedDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS'));
-  }, [attendance, selectedDate]);
-
-  const isDeclaredHoliday = Boolean(declaredHolidayRec);
-  const activeHolidayTitle = declaredHolidayRec?.remarks || 'Tuition Holiday';
-
-  // Map of all declared tuition holidays across the center
+  // Map of all declared tuition holidays across the center (attendance + center-wide holiday announcements)
   const centerHolidaysMap = useMemo(() => {
-    const map = new Map();
-    (attendance || []).forEach(a => {
-      if ((a.status === 'HOLIDAY' || a.status === 'NO_CLASS') && a.date) {
-        if (!map.has(a.date)) {
-          map.set(a.date, a.remarks || 'Tuition Holiday');
-        }
-      }
-    });
-    return map;
-  }, [attendance]);
+    return buildCenterHolidaysMap(attendance, data?.announcements || []);
+  }, [attendance, data?.announcements]);
+
+  // Declared Center Holiday detection for selected date
+  const isDeclaredHoliday = centerHolidaysMap.has(selectedDate);
+  const activeHolidayTitle = centerHolidaysMap.get(selectedDate) || 'Tuition Holiday';
 
   // Calendar View Specific States
   const [calDate, setCalDate] = useState(() => new Date());
@@ -451,34 +439,7 @@ export default function Attendance({
   // Declare center-wide holiday on a specific date
   const handleDeclareHoliday = (dateToDeclare, holidayReason) => {
     const targetDate = dateToDeclare || selectedDate;
-    const reason = (holidayReason || 'Tuition Holiday').trim();
-
-    // Filter out previous records for that date
-    let updated = attendance.filter(a => a.date !== targetDate);
-
-    // Create holiday records for active students so that per-student queries reflect the holiday
-    const activeStudentsList = students.filter(s => s.status === 'ACTIVE');
-    if (activeStudentsList.length === 0) {
-      updated.push({
-        id: generateNextId(updated),
-        studentId: 'CENTER_WIDE',
-        date: targetDate,
-        status: 'HOLIDAY',
-        remarks: reason
-      });
-    } else {
-      activeStudentsList.forEach(st => {
-        updated.push({
-          id: generateNextId(updated),
-          studentId: st.id,
-          batchId: st.batchId,
-          classCode: st.classCode,
-          date: targetDate,
-          status: 'HOLIDAY',
-          remarks: reason
-        });
-      });
-    }
+    const updated = buildHolidayAttendanceRecords(attendance, students, targetDate, holidayReason);
 
     const p = onSaveData({ ...data, attendance: updated });
     runSaveWithIndicator(p);
@@ -496,9 +457,16 @@ export default function Attendance({
     });
     if (window.confirm(`Revert ${dateFormatted} to normal working day? Attendance roll call will be active for this date.`)) {
       const remainingAttendance = attendance.filter(a => !(a.date === targetDate && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS')));
-      const p = onSaveData({ ...data, attendance: remainingAttendance });
+      const remainingAnnouncements = (data?.announcements || []).filter(a => {
+        const info = extractHolidayAnnouncementInfo(a);
+        return !(info && info.date === targetDate);
+      });
+      const p = onSaveData({ ...data, attendance: remainingAttendance, announcements: remainingAnnouncements });
       deleteAttendanceForDateFromSupabase(targetDate, true).catch(err => {
         console.warn('Could not delete reverted holiday rows from Supabase:', err);
+      });
+      deleteHolidayAnnouncementsForDateFromSupabase(targetDate).catch(err => {
+        console.warn('Could not delete reverted holiday announcements from Supabase:', err);
       });
       runSaveWithIndicator(p);
     }

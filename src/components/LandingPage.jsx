@@ -30,7 +30,7 @@ import {
   Check
 } from 'lucide-react';
 import HayagrivaLogo from './HayagrivaLogo';
-import { getLocalDateStr } from '../lib/storage';
+import { getLocalDateStr, buildCenterHolidaysMap } from '../lib/storage';
 
 export default function LandingPage({ 
   onOpenLogin, 
@@ -52,8 +52,10 @@ export default function LandingPage({
   const isSunday = todayDateObj.getDay() === 0;
 
   const todayHolidayRec = useMemo(() => {
-    return (attendance || []).find(a => a.date === todayStr && (a.status === 'HOLIDAY' || a.status === 'NO_CLASS'));
-  }, [attendance, todayStr]);
+    const holidaysMap = buildCenterHolidaysMap(attendance, announcements);
+    if (!holidaysMap.has(todayStr)) return null;
+    return { date: todayStr, remarks: holidaysMap.get(todayStr) };
+  }, [attendance, announcements, todayStr]);
 
   const todayFormatted = useMemo(() => {
     try {

@@ -32,7 +32,7 @@ import {
   Unlock
 } from 'lucide-react';
 import html2canvas from 'html2canvas';
-import { calculateStudentGoalProgress, getLocalDateStr, findStudentFeedback } from '../lib/storage';
+import { calculateStudentGoalProgress, getLocalDateStr, findStudentFeedback, buildCenterHolidaysMap } from '../lib/storage';
 import { computeFinancialSummary } from '../lib/feeCycle';
 import HayagrivaLogo from './HayagrivaLogo';
 import InstitutionalCardHeader from './InstitutionalCardHeader';
@@ -187,18 +187,10 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     return map;
   }, [attendance, currentStudent?.id]);
 
-  // Map of all declared tuition holidays across the center
+  // Map of all declared tuition holidays across the center (attendance + center-wide holiday announcements)
   const centerHolidayMap = useMemo(() => {
-    const map = new Map();
-    (attendance || []).forEach(a => {
-      if ((a.status === 'HOLIDAY' || a.status === 'NO_CLASS') && a.date) {
-        if (!map.has(a.date)) {
-          map.set(a.date, a.remarks || 'Tuition Holiday');
-        }
-      }
-    });
-    return map;
-  }, [attendance]);
+    return buildCenterHolidaysMap(attendance, announcements);
+  }, [attendance, announcements]);
 
   // Selected Month Attendance Calculations
   // In Hayagriva Tutorials, classes run Mon–Sat and students are PRESENT by default unless marked ABSENT

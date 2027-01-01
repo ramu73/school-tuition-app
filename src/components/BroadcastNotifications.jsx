@@ -23,7 +23,8 @@ import {
   ShieldCheck,
   Lock
 } from 'lucide-react';
-import { generateNextId } from '../lib/storage';
+import { generateNextId, getLocalDateStr, buildHolidayAttendanceRecords, extractHolidayAnnouncementInfo } from '../lib/storage';
+import { deleteAnnouncementFromSupabase } from '../lib/supabase';
 import { USER_ROLES } from '../lib/auth';
 import { logger } from '../lib/logger';
 
@@ -92,6 +93,8 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
 📞 9848266892`
   );
   const [postToParentPortal, setPostToParentPortal] = useState(true);
+  const [markOnAttendanceCalendar, setMarkOnAttendanceCalendar] = useState(false);
+  const [holidayDate, setHolidayDate] = useState(() => getLocalDateStr());
 
   // Sent Tracker (stores student IDs where WhatsApp was opened)
   const [sentStudentIds, setSentStudentIds] = useState(new Set());
@@ -144,7 +147,14 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
   const applyTemplate = (tmpl) => {
     setTitle(tmpl.title);
     setMessage(tmpl.body);
+    const isHolTemplate = tmpl.id === 'holiday' || tmpl.id === 'teacher_leave';
+    setMarkOnAttendanceCalendar(isHolTemplate);
   };
+
+  const isHolidayNoticeDraft =
+    markOnAttendanceCalendar ||
+    /\b(holiday|tuition\s+closed|class\s+suspension)\b/i.test(title) ||
+    /\b(will\s+remain\s+\*?closed|classes\s+are\s+closed)\b/i.test(message);
 
   // Filtered Students for the interactive Student Picker
   const filteredStudentsForPicker = activeStudents.filter(s => {
@@ -270,6 +280,9 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
     }
 
     const currentAnnouncements = Array.isArray(announcements) ? announcements : [];
+    const draftDate = (markOnAttendanceCalendar && targetType === 'ALL' && holidayDate)
+      ? holidayDate
+      : getLocalDateStr();
     const newAnnouncement = {
       id: generateNextId(currentAnnouncements),
       title: title.trim(),
@@ -278,14 +291,26 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
       targetId: targetType === 'BATCH' ? selectedBatchId : targetType === 'CLASS' ? selectedClassCode : (targetType === 'STUDENTS' ? selectedStudentIds : null),
       targetName: getTargetDescription(),
       postedBy: currentUser?.name || (isTeacher ? 'Faculty' : 'Admin (Director)'),
-      date: new Date().toISOString().split('T')[0],
+      date: draftDate,
       createdAt: new Date().toISOString()
     };
+
+    const nextAnnouncements = [newAnnouncement, ...currentAnnouncements];
+    let nextAttendance = Array.isArray(safeData.attendance) ? safeData.attendance : [];
+
+    // If center-wide holiday toggle is active, also record HOLIDAY on the Attendance Calendar
+    if (markOnAttendanceCalendar && targetType === 'ALL') {
+      const parsed = extractHolidayAnnouncementInfo(newAnnouncement);
+      const effectiveHolidayDate = parsed?.date || draftDate;
+      const effectiveReason = parsed?.reason || newAnnouncement.title || 'Tuition Holiday';
+      nextAttendance = buildHolidayAttendanceRecords(nextAttendance, students, effectiveHolidayDate, effectiveReason);
+    }
 
     if (typeof onSaveData === 'function') {
       onSaveData({
         ...safeData,
-        announcements: [newAnnouncement, ...currentAnnouncements]
+        announcements: nextAnnouncements,
+        attendance: nextAttendance
       });
     }
 
@@ -307,6 +332,9 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
       if (typeof onSaveData === 'function') {
         onSaveData({ ...safeData, announcements: filtered });
       }
+      deleteAnnouncementFromSupabase(id).catch(err => {
+        console.warn('Could not delete announcement from Supabase:', err);
+      });
       logger.action(currentUser, 'DELETE_NOTICE', `Deleted announcement #${id}`);
     }
   };
@@ -675,6 +703,46 @@ Attendance is mandatory for all students. Kindly ensure {student_name} attends o
                 <span className="var-pill" onClick={() => setMessage(prev => prev + ' {class_name}')}>{'{class_name}'}</span>
               </div>
             </div>
+
+            {/* Holiday Calendar Sync Option (when broadcasting a center-wide holiday/closure notice) */}
+            {targetType === 'ALL' && isHolidayNoticeDraft && (
+              <div
+                className="mb-3 p-3 rounded-lg flex items-center justify-between flex-wrap gap-3"
+                style={{
+                  background: 'rgba(245, 158, 11, 0.1)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)'
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="markHolidayCal"
+                    checked={markOnAttendanceCalendar}
+                    onChange={(e) => setMarkOnAttendanceCalendar(e.target.checked)}
+                    className="form-checkbox"
+                    style={{ accentColor: '#F59E0B' }}
+                  />
+                  <label htmlFor="markHolidayCal" className="text-xs font-semibold text-amber-200 cursor-pointer select-none">
+                    🌴 Also mark this date as Holiday on Attendance Calendar
+                  </label>
+                </div>
+                {markOnAttendanceCalendar && (
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs text-slate-300 font-medium" htmlFor="broadcast-holiday-date">
+                      Holiday Date:
+                    </label>
+                    <input
+                      id="broadcast-holiday-date"
+                      type="date"
+                      className="form-input text-xs"
+                      style={{ width: 'auto', padding: '4px 8px' }}
+                      value={holidayDate}
+                      onChange={(e) => setHolidayDate(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Publish Actions */}
             <div className="publish-actions-row">
