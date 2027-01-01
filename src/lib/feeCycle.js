@@ -196,6 +196,25 @@ export function computeFinancialSummary(
   const allTimeFees = (fees || []).reduce((sum, f) => sum + (Number(f.amountPaid) || Number(f.amount_paid) || 0), 0);
   const allTimeCollected = Math.max(allTimeReceipts, allTimeFees);
 
+  // Shared helper: match receipt by explicit monthYear first, falling back to payment_date only when monthYear is absent
+  const doesReceiptMatchMonth = (r, targetMonthName, targetYear, targetMonthIdx) => {
+    const rMonth = (r.monthYear || r.month_year || '').trim();
+    if (rMonth) {
+      return rMonth.toLowerCase() === targetMonthName.toLowerCase();
+    }
+    const dateStr = r.date || r.payment_date;
+    if (dateStr) {
+      const clean = String(dateStr).split('T')[0];
+      const parts = clean.split('-').map(Number);
+      if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+        return parts[0] === targetYear && (parts[1] - 1) === targetMonthIdx;
+      }
+      const d = new Date(dateStr);
+      return !isNaN(d.getTime()) && d.getFullYear() === targetYear && d.getMonth() === targetMonthIdx;
+    }
+    return false;
+  };
+
   // 2. Process each active student for current month
   let monthlyBilled = 0;
   let monthlyCollected = 0;
@@ -208,19 +227,7 @@ export function computeFinancialSummary(
     // Student receipts in current month
     const sReceipts = (receipts || []).filter(r => {
       const rStudentId = Number(r.studentId || r.student_id);
-      if (rStudentId !== sId) return false;
-      if (r.monthYear === currentMonth || r.month_year === currentMonth) return true;
-      const dateStr = r.date || r.payment_date;
-      if (dateStr) {
-        const clean = String(dateStr).split('T')[0];
-        const parts = clean.split('-').map(Number);
-        if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-          return parts[0] === refYear && (parts[1] - 1) === refMonth;
-        }
-        const d = new Date(dateStr);
-        return !isNaN(d.getTime()) && d.getFullYear() === refYear && d.getMonth() === refMonth;
-      }
-      return false;
+      return rStudentId === sId && doesReceiptMatchMonth(r, currentMonth, refYear, refMonth);
     });
 
     const receiptsAmountForMonth = sReceipts.reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
@@ -228,19 +235,7 @@ export function computeFinancialSummary(
     // Student receipts in previous month (to verify active joining-date cycles across month rollover)
     const prevReceiptsPaid = (receipts || []).filter(r => {
       const rStudentId = Number(r.studentId || r.student_id);
-      if (rStudentId !== sId) return false;
-      if (r.monthYear === prevMonthName || r.month_year === prevMonthName) return true;
-      const dateStr = r.date || r.payment_date;
-      if (dateStr) {
-        const clean = String(dateStr).split('T')[0];
-        const parts = clean.split('-').map(Number);
-        if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-          return parts[0] === prevYear && (parts[1] - 1) === prevMonthIdx;
-        }
-        const d = new Date(dateStr);
-        return !isNaN(d.getTime()) && d.getFullYear() === prevYear && d.getMonth() === prevMonthIdx;
-      }
-      return false;
+      return rStudentId === sId && doesReceiptMatchMonth(r, prevMonthName, prevYear, prevMonthIdx);
     }).reduce((sum, r) => sum + (Number(r.amount) || Number(r.amount_paid) || 0), 0);
 
     // Student fee record in current month & previous month
@@ -335,15 +330,8 @@ export function computeFinancialSummary(
 
   // Also include current month receipts from inactive students (in case an inactive student paid past dues)
   const allCurrentMonthReceipts = (receipts || []).reduce((sum, r) => {
-    if (r.monthYear === currentMonth || r.month_year === currentMonth) {
+    if (doesReceiptMatchMonth(r, currentMonth, refYear, refMonth)) {
       return sum + (Number(r.amount) || Number(r.amount_paid) || 0);
-    }
-    const dateStr = r.date || r.payment_date;
-    if (dateStr) {
-      const d = new Date(dateStr);
-      if (d.getFullYear() === refYear && d.getMonth() === refMonth) {
-        return sum + (Number(r.amount) || Number(r.amount_paid) || 0);
-      }
     }
     return sum;
   }, 0);

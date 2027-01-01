@@ -248,9 +248,12 @@ export async function fetchTuitionDataFromSupabase() {
 
     const receipts = (receiptsRes.data || []).map(r => {
       const student = students.find(s => s.id === r.student_id);
+      const linkedFee = r.fee_record_id
+        ? fees.find(f => Number(f.id) === Number(r.fee_record_id))
+        : null;
       const rawDate = r.payment_date || r.date || (r.created_at ? String(r.created_at).split('T')[0] : null);
-      let derivedMonthYear = '';
-      if (rawDate) {
+      let derivedMonthYear = linkedFee?.monthYear || '';
+      if (!derivedMonthYear && rawDate) {
         const clean = String(rawDate).split('T')[0];
         const parts = clean.split('-').map(Number);
         if (parts.length === 3 && !isNaN(parts[0]) && !isNaN(parts[1]) && !isNaN(parts[2])) {

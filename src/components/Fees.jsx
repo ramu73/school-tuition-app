@@ -60,6 +60,7 @@ export default function Fees({
 
   // Collect Fee Modal State
   const [selectedStudentId, setSelectedStudentId] = useState('');
+  const [paymentMonth, setPaymentMonth] = useState('');
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMode, setPaymentMode] = useState('UPI');
   const [transactionRef, setTransactionRef] = useState('');
@@ -93,6 +94,10 @@ export default function Fees({
     const sId = Number(studentId);
     setSelectedStudentId(sId);
     const cycle = (allStudentFeeCycles || studentFeeCycles).find(c => c.studentId === sId);
+    const targetMonth = (cycle?.cycleStatus === 'OVERDUE' && cycle?.monthYearLabel)
+      ? cycle.monthYearLabel
+      : currentMonth;
+    setPaymentMonth(targetMonth);
     if (cycle && cycle.balance > 0) {
       setPaymentAmount(cycle.balance);
     } else {
@@ -136,18 +141,22 @@ export default function Fees({
     const todayStr = new Date().toISOString().split('T')[0];
     const receiptNumber = `REC-2026-${Math.floor(100 + Math.random() * 900)}`;
 
+    const targetMonthYear = (paymentMonth || currentMonth).trim();
+
     let updatedFees = [...fees];
-    let feeIndex = updatedFees.findIndex(f => f.studentId === sId && f.monthYear === currentMonth);
-    if (feeIndex === -1) {
+    let feeIndex = updatedFees.findIndex(f => Number(f.studentId) === sId && (f.monthYear || '').trim().toLowerCase() === targetMonthYear.toLowerCase());
+    if (feeIndex === -1 && !paymentMonth) {
       // Look for latest unpaid historical fee record for this student (e.g. past dues before taking break)
-      feeIndex = updatedFees.findIndex(f => f.studentId === sId && Number(f.balance || 0) > 0);
+      feeIndex = updatedFees.findIndex(f => Number(f.studentId) === sId && Number(f.balance || 0) > 0);
     }
 
+    let linkedFeeId = null;
     if (feeIndex >= 0) {
       const currentFee = updatedFees[feeIndex];
       const newPaid = Number(currentFee.amountPaid) + amountNum;
       const newBalance = Math.max(Number(currentFee.amountDue) - newPaid, 0);
       const newStatus = newBalance === 0 ? 'PAID' : 'PARTIAL';
+      linkedFeeId = currentFee.id;
 
       updatedFees[feeIndex] = {
         ...currentFee,
@@ -161,10 +170,11 @@ export default function Fees({
     } else {
       const monthlyFee = student?.monthlyFee || amountNum;
       const balance = Math.max(monthlyFee - amountNum, 0);
+      linkedFeeId = generateNextId(fees);
       updatedFees.push({
-        id: generateNextId(fees),
+        id: linkedFeeId,
         studentId: sId,
-        monthYear: currentMonth,
+        monthYear: targetMonthYear,
         amountDue: monthlyFee,
         amountPaid: amountNum,
         balance,
@@ -178,11 +188,12 @@ export default function Fees({
     const newReceipt = {
       id: generateNextId(receipts),
       receiptNo: receiptNumber,
+      feeRecordId: linkedFeeId,
       studentId: sId,
       studentName: student?.name || 'Student',
       classCode: student?.classCode || 'CLASS_10',
       amount: amountNum,
-      monthYear: currentMonth,
+      monthYear: targetMonthYear,
       date: todayStr,
       mode: paymentMode,
       transactionRef: transactionRef || `${paymentMode}-OFFLINE`,
@@ -205,6 +216,7 @@ export default function Fees({
 
     setFeeCollectModalOpen(false);
     setSelectedStudentId('');
+    setPaymentMonth('');
     setPaymentAmount('');
     setTransactionRef('');
     setFeeNotes('');
@@ -525,7 +537,8 @@ export default function Fees({
     const feeRecord = fees.find(f => f.studentId === sId && f.monthYear === currentMonth);
     const studentReceipt = (receipts || []).find(r => {
       if (Number(r.studentId) !== sId) return false;
-      if (r.monthYear === currentMonth) return true;
+      const rMonth = (r.monthYear || '').trim();
+      if (rMonth) return rMonth.toLowerCase() === currentMonth.toLowerCase();
       if (r.date) {
         const d = new Date(r.date);
         return d.getMonth() === new Date().getMonth() && d.getFullYear() === new Date().getFullYear();
@@ -1349,6 +1362,32 @@ export default function Fees({
                     {feeErrors.selectedStudentId}
                   </span>
                 )}
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Billing Month / Fee Cycle *</label>
+                <select
+                  className="form-select"
+                  value={paymentMonth || currentMonth}
+                  onChange={(e) => setPaymentMonth(e.target.value)}
+                >
+                  {(() => {
+                    const monthOpts = new Set([currentMonth]);
+                    const prevM = new Date();
+                    prevM.setMonth(prevM.getMonth() - 1);
+                    monthOpts.add(prevM.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }));
+                    if (selectedStudentId) {
+                      const sCycle = (allStudentFeeCycles || studentFeeCycles).find(c => c.studentId === Number(selectedStudentId));
+                      if (sCycle?.monthYearLabel) monthOpts.add(sCycle.monthYearLabel);
+                      fees
+                        .filter(f => Number(f.studentId) === Number(selectedStudentId) && Number(f.balance || 0) > 0 && f.monthYear)
+                        .forEach(f => monthOpts.add(f.monthYear));
+                    }
+                    return Array.from(monthOpts).map(m => (
+                      <option key={m} value={m}>{m}</option>
+                    ));
+                  })()}
+                </select>
               </div>
 
               <div className="form-grid-2">

@@ -481,7 +481,9 @@ export default function ParentPortal({ currentUser, data = {}, onLogout, isAdmin
     const monthReceipts = (receipts || []).filter(r => {
       if (Number(r.studentId || r.student_id) !== sId) return false;
       const rMonth = (r.monthYear || r.month_year || '').trim().toLowerCase();
-      if (normalizedLabel && rMonth === normalizedLabel) return true;
+      if (rMonth) {
+        return Boolean(normalizedLabel && rMonth === normalizedLabel);
+      }
       const rDate = String(r.date || r.payment_date || '').replace(/\//g, '-').trim();
       return yearMonth && yearMonth !== 'OTHER' && rDate.startsWith(yearMonth);
     });
