@@ -88,7 +88,7 @@ export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }
     return accessibleStudents.filter(s => {
       if (selectedBatchId && String(s.batchId) !== String(selectedBatchId)) return false;
       if (statusFilter !== 'ALL') {
-        const fb = tutorFeedback.find(f => Number(f.studentId) === Number(s.id));
+        const fb = findStudentFeedback(tutorFeedback, s.id, currentMonthYear);
         const isCurrentMonthFiled = Boolean(fb && fb.monthYear === currentMonthYear);
         if (statusFilter === 'FILED' && !isCurrentMonthFiled) return false;
         if (statusFilter === 'PENDING' && isCurrentMonthFiled) return false;
@@ -299,7 +299,7 @@ export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }
               filteredStudents.map(student => {
                 const sClass = classes.find(c => c.code === student.classCode);
                 const sBatch = batches.find(b => String(b.id) === String(student.batchId));
-                const existingFb = tutorFeedback.find(f => Number(f.studentId) === Number(student.id)) || null;
+                const existingFb = findStudentFeedback(tutorFeedback, student.id, currentMonthYear);
                 const isFiledThisMonth = Boolean(existingFb && existingFb.monthYear === currentMonthYear);
                 const attRate = getStudentAttendanceRate(student.id);
                 const stdMarks = getStudentLatestMarks(student.id);
@@ -335,10 +335,15 @@ export default function TutorFeedbackView({ data = {}, currentUser, onSaveData }
                           <span>Filed</span>
                         </span>
                       ) : (
-                        <span className="badge badge-warning text-xs" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                          <Clock size={12} />
-                          <span>Pending</span>
-                        </span>
+                        <div className="flex flex-col gap-1" style={{ alignItems: 'flex-start' }}>
+                          <span className="badge badge-warning text-xs" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <Clock size={12} />
+                            <span>Pending</span>
+                          </span>
+                          {existingFb?.monthYear && (
+                            <span className="text-3xs text-muted">Last: {existingFb.monthYear}</span>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td style={{ textAlign: 'center' }}>
